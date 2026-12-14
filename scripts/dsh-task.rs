@@ -62,20 +62,28 @@ fn load_env_key(extra: &mut Vec<(String, String)>, name: &str, file: Option<&Pat
     }
 }
 
-/// Load a whole key file, stripping CR/LF and a UTF-8 BOM.
-fn load_key_file(extra: &mut Vec<(String, String)>, name: &str, file: &Path) {
+/// fnox(age) から鍵を取得する（値は出力しない）。
+fn fnox_get(name: &str) -> Option<String> {
+    let fnox = home().join(".local/share/mise/shims/fnox");
+    let config = home().join(".config/fnox/config.toml");
+    let output = Command::new(fnox)
+        .args(["-c", &config.to_string_lossy(), "get", name])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!value.is_empty()).then_some(value)
+}
+
+/// 環境変数が既にある場合はそちらを優先し、無ければ fnox から読み込む。
+fn load_fnox_key(extra: &mut Vec<(String, String)>, name: &str) {
     if env_nonempty(name).is_some() {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return;
-    };
-    let mut value = text.trim_matches(|c| c == '\r' || c == '\n');
-    if let Some(stripped) = value.strip_prefix('\u{feff}') {
-        value = stripped;
-    }
-    if !value.is_empty() {
-        extra.push((name.to_string(), value.to_string()));
+    if let Some(value) = fnox_get(name) {
+        extra.push((name.to_string(), value));
     }
 }
 
@@ -140,25 +148,13 @@ fn run() -> i32 {
 
     let mut extra_env: Vec<(String, String)> = Vec::new();
     load_env_key(&mut extra_env, "RADEON_API_KEY", None);
-    load_key_file(
-        &mut extra_env,
-        "RADEON_API_KEY",
-        &home().join(".config/opencode/secrets/radeon.key"),
-    );
+    load_fnox_key(&mut extra_env, "RADEON_API_KEY");
     load_env_key(&mut extra_env, "LOGFARE_API_KEY", None);
-    load_key_file(
-        &mut extra_env,
-        "LOGFARE_API_KEY",
-        &home().join(".config/opencode/secrets/logfare.key"),
-    );
+    load_fnox_key(&mut extra_env, "LOGFARE_API_KEY");
     load_env_key(&mut extra_env, "NVIDIA_API_KEY", None);
     load_env_key(&mut extra_env, "ZAI_API_KEY", None);
     load_env_key(&mut extra_env, "OPENCODE_CONSOLE_TOKEN", None);
-    load_env_key(
-        &mut extra_env,
-        "OPENCODE_CONSOLE_TOKEN",
-        Some(&home().join(".config/opencode/dsh.env")),
-    );
+    load_fnox_key(&mut extra_env, "OPENCODE_CONSOLE_TOKEN");
 
     let args_in: Vec<String> = env::args().skip(1).collect();
     let prompt = read_prompt(&args_in);
