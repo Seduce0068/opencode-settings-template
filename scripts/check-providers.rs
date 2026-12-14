@@ -41,11 +41,19 @@ fn get_env(name: &str) -> Option<String> {
     None
 }
 
-fn read_key(path: &PathBuf) -> Option<String> {
-    fs::read_to_string(path)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
+/// fnox(age) から鍵を取得する（値は出力しない）。
+fn fnox_get(name: &str) -> Option<String> {
+    let fnox = home().join(".local/share/mise/shims/fnox");
+    let config = home().join(".config/fnox/config.toml");
+    let output = Command::new(fnox)
+        .args(["-c", &config.to_string_lossy(), "get", name])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!value.is_empty()).then_some(value)
 }
 
 /// GET/POST with headers kept in a 0600 curl config (never argv); returns the HTTP code.
@@ -94,13 +102,11 @@ fn probe(url: &str, extra_headers: &[String], body: Option<&str>) -> String {
 }
 
 fn main() {
-    let opencode = home().join(".config/opencode");
-    let secrets = opencode.join("secrets");
     println!("provider            check                         status");
     let mut amd_hint = String::new();
     let mut logfare_hint = String::new();
 
-    let gemini = get_env("GEMINI_API_KEY");
+    let gemini = fnox_get("GEMINI_API_KEY").or_else(|| get_env("GEMINI_API_KEY"));
     match gemini {
         Some(key) => {
             let code = probe(
@@ -126,7 +132,7 @@ fn main() {
         None => println!("{:<19} {:<29} {}", "nvidia", "models", "no key"),
     }
 
-    let amd = read_key(&secrets.join("radeon.key")).or_else(|| get_env("RADEON_API_KEY"));
+    let amd = fnox_get("RADEON_API_KEY").or_else(|| get_env("RADEON_API_KEY"));
     match amd {
         Some(key) => {
             let code = probe(
@@ -142,7 +148,7 @@ fn main() {
         None => println!("{:<19} {:<29} {}", "amd", "chat.completions", "no key"),
     }
 
-    let logfare = read_key(&secrets.join("logfare.key")).or_else(|| get_env("LOGFARE_API_KEY"));
+    let logfare = fnox_get("LOGFARE_API_KEY").or_else(|| get_env("LOGFARE_API_KEY"));
     match logfare {
         Some(key) => {
             let code = probe(

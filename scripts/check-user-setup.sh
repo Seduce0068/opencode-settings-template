@@ -48,12 +48,12 @@ else
   row "DeepAI Code" "MISSING" "download AppImage to ~/Applications"
 fi
 
-# AMD / Logfare keys
-for pair in "amd:radeon" "logfare:logfare"; do
-  name="${pair%%:*}"; file="${pair##*:}"
-  size="$(wc -c < "$HOME/.config/opencode/secrets/${file}.key" 2>/dev/null || echo 0)"
+# AMD / Logfare keys (fnox: length only, value never printed)
+for pair in "amd:RADEON_API_KEY" "logfare:LOGFARE_API_KEY"; do
+  name="${pair%%:*}"; env_name="${pair##*:}"
+  size="$("$HOME/.local/share/mise/shims/fnox" -c "$HOME/.config/fnox/config.toml" get "$env_name" 2>/dev/null | tr -d '\r\n' | wc -c | tr -d ' ')"
   if [ "${size:-0}" -gt 0 ]; then
-    row "$name key" "ok" "${size} bytes"
+    row "$name key" "ok" "${size} bytes (fnox)"
   else
     row "$name key" "PENDING" "run: ~/.config/opencode/scripts/set-provider-keys.rs"
   fi
