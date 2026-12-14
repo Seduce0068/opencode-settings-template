@@ -526,40 +526,26 @@ fn push_unique_key(keys: &mut Vec<String>, raw: &str) {
     }
 }
 
-fn read_key_from_dotenv(path: &Path) -> Option<String> {
-    if !path.is_file() {
+/// fnox(age) から鍵を取得する（値は出力しない）。
+fn fnox_get(home: &Path, name: &str) -> Option<String> {
+    let fnox = home.join(".local/share/mise/shims/fnox");
+    let config = home.join(".config/fnox/config.toml");
+    let output = Command::new(fnox)
+        .args(["-c", &config.to_string_lossy(), "get", name])
+        .output()
+        .ok()?;
+    if !output.status.success() {
         return None;
     }
-    let content = fs::read_to_string(path).ok()?;
-    for line in content.lines() {
-        let t = line.trim();
-        if t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        let t = t.strip_prefix("export ").unwrap_or(t).trim_start();
-        if let Some(val) = t.strip_prefix("GEMINI_API_KEY=") {
-            let cleaned = strip_env_quotes(val);
-            if !cleaned.is_empty() {
-                return Some(cleaned);
-            }
-        }
-    }
-    None
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!value.is_empty()).then_some(value)
 }
 
 fn resolve_gemini_api_keys() -> Result<Vec<String>, String> {
     let mut keys = Vec::new();
     if let Some(home) = home_dir() {
-        let key_file = home.join(".config/opencode/secrets/gemini.key");
-        if key_file.is_file()
-            && let Ok(content) = fs::read_to_string(&key_file)
-        {
-            push_unique_key(&mut keys, &content);
-        }
-        for rel in [".dsh/.env", ".config/opencode/dsh.env"] {
-            if let Some(val) = read_key_from_dotenv(&home.join(rel)) {
-                push_unique_key(&mut keys, &val);
-            }
+        if let Some(val) = fnox_get(&home, "GEMINI_API_KEY") {
+            push_unique_key(&mut keys, &val);
         }
     }
     if let Ok(k) = env::var("GEMINI_API_KEY") {
@@ -567,7 +553,7 @@ fn resolve_gemini_api_keys() -> Result<Vec<String>, String> {
     }
     if keys.is_empty() {
         return Err(
-            "GEMINI_API_KEY not found in ~/.config/opencode/secrets/gemini.key, ~/.dsh/.env, ~/.config/opencode/dsh.env, or environment"
+            "GEMINI_API_KEY not found in fnox (age) or environment"
                 .to_string(),
         );
     }

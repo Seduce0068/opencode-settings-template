@@ -51,8 +51,19 @@ fn home() -> PathBuf {
     env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-fn default_key_file() -> PathBuf {
-    home().join(".config/opencode/secrets/gemini.key")
+/// fnox(age) から GEMINI_API_KEY を取得する（値は出力しない）。
+fn fnox_get(name: &str) -> Option<String> {
+    let fnox = home().join(".local/share/mise/shims/fnox");
+    let config = home().join(".config/fnox/config.toml");
+    let output = Command::new(fnox)
+        .args(["-c", &config.to_string_lossy(), "get", name])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!value.is_empty()).then_some(value)
 }
 
 fn store_dir() -> PathBuf {
@@ -203,14 +214,8 @@ fn open_url(url: &str) -> bool {
 
 fn api_keys() -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
-    let kf = default_key_file();
-    if kf.exists() {
-        if let Ok(content) = fs::read_to_string(&kf) {
-            let k = content.trim().trim_start_matches('\u{feff}').to_string();
-            if !k.is_empty() {
-                keys.push(k);
-            }
-        }
+    if let Some(k) = fnox_get("GEMINI_API_KEY") {
+        keys.push(k);
     }
     let env_key = env::var("GEMINI_API_KEY").unwrap_or_default();
     let env_key = env_key.trim().trim_start_matches('\u{feff}').to_string();
@@ -463,7 +468,7 @@ fn run_api(
 ) -> i32 {
     let keys = api_keys();
     if keys.is_empty() {
-        eprintln!("gemini-proxy: GEMINI_API_KEY is not set and secrets/gemini.key is missing");
+        eprintln!("gemini-proxy: GEMINI_API_KEY is not set in fnox (age) or environment");
         return 2;
     }
     let mut errors: Vec<String> = Vec::new();
