@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DSH を開く
+Comment=DeepSeek Harness の Web UI をブラウザで開く
+Exec=%h/.local/bin/dsh-ctl open
+Icon=applications-internet
+Terminal=false
+Categories=Utility;
+Keywords=dsh;open;開く;web;
+StartupNotify=false

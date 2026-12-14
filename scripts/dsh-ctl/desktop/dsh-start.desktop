@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DSH を起動
+Comment=DeepSeek Harness の web サービスを起動する
+Exec=%h/.local/bin/dsh-ctl start
+Icon=media-playback-start
+Terminal=false
+Categories=Utility;
+Keywords=dsh;start;起動;
+StartupNotify=false

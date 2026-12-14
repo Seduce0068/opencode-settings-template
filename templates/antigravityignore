@@ -1,0 +1,38 @@
+# Antigravity の索引・読み込みから外すファイル。
+# プロジェクト直下に .antigravityignore としてコピーして使う。
+# リポジトリ全体を Google ドライブへ同期しないこと（.git / node_modules は特に）。
+
+# 依存パッケージ・仮想環境
+node_modules/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+
+# ビルド出力・キャッシュ
+dist/
+build/
+.next/
+target/
+.cache/
+.tmp/
+coverage/
+
+# VCS・エディタ
+.git/
+.serena/
+
+# 重いメディア・アーカイブ・バックアップ
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.zip
+*.tar
+*.tar.gz
+backups/

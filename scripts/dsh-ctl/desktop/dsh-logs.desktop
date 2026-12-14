@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DSH のログ
+Comment=DeepSeek Harness のログを端末で追う
+Exec=%h/.local/bin/dsh-ctl logs
+Icon=utilities-terminal
+Terminal=false
+Categories=Utility;
+Keywords=dsh;logs;ログ;
+StartupNotify=false

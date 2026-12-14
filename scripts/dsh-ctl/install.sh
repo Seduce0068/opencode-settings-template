@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# dsh-ctl をビルドし、バイナリと .desktop を配置する。
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")" && pwd)"
+
+echo "1/3 ビルド"
+cd "$SRC"
+cargo build --release
+
+echo "2/3 バイナリを配置"
+mkdir -p "$HOME/.local/bin"
+install -m 0755 "$SRC/target/release/dsh-ctl" "$HOME/.local/bin/dsh-ctl"
+
+echo "3/3 .desktop を配置"
+mkdir -p "$HOME/.local/share/applications"
+install -m 0644 "$SRC"/desktop/dsh-*.desktop "$HOME/.local/share/applications/"
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$HOME/.local/share/applications" || true
+fi
+if command -v kbuildsycoca6 >/dev/null 2>&1; then
+  kbuildsycoca6 >/dev/null 2>&1 || true
+fi
+
+echo "done"

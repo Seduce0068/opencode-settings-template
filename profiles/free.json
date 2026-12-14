@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "nvidia/deepseek-ai/deepseek-v4.1-flash",
+  "policies": [
+    {
+      "action": "provider.use",
+      "resource": "opencode-go",
+      "effect": "deny"
+    }
+  ],
+  "agents": {
+    "security-reviewer": {
+      "model": "openrouter/freecoder"
+    },
+    "test-author": {
+      "model": "ollama-cloud/beam"
+    }
+  }
+}

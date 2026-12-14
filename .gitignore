@@ -1,0 +1,43 @@
+# Dependencies
+node_modules
+package.json
+package-lock.json
+bun.lock
+
+# Secrets & Environment
+.env
+.envc
+*.env
+*.env.*
+*.key
+
+# Cache & Sessions
+browser-session
+*.log
+
+# Backup files
+*.bak
+*.bak.*
+*.backup
+
+# IDE/Editor
+.vscode
+.idea
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+# OpenCode managed service credentials (never commit)
+service.json
+service-*.json
+
+# 秘密を含むため追跡しない（ローカル専用）
+opencode.jsonc
+
+# 手動バックアップ（秘密ではないがリポジトリ外で管理）
+*.bak-*
+
+# API keys for custom providers (never commit)
+secrets/
