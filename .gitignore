@@ -41,3 +41,7 @@ opencode.jsonc
 
 # API keys for custom providers (never commit)
 secrets/
+
+# Python cache
+__pycache__/
+*.pyc
