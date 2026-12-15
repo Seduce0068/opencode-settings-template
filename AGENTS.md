@@ -9,4 +9,5 @@
 - **プレースホルダと環境変数の利用**: スクリプトや設定例では `${HOME}`・`example.invalid`・環境変数プレースホルダを使用すること。
 - **スキル定義の規約**: `skills/*/SKILL.md` を追加する場合は、YAML フロントマターに `name:` と `description:` を必須記載すること。
 - **ライセンス**: コード・ドキュメントは [AGPL-3.0-or-later](./LICENSE) に準拠すること。
-  ただし `references/test/` のカタログは OWASP（CC BY-SA）・NIST（public domain）・ISO/IEC 15408（有償標準）等の第三者成果物を含み、各対象のライセンスと出典は同ディレクトリの README に従う。
+  ただし `references/test/` のカタログは OWASP（CC BY-SA）・NIST（public domain）・ISO/IEC 15408（有償標準）等の第三者成果物を含み、
+  各対象のライセンスと出典は同ディレクトリの README に従う。
