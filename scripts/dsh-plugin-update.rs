@@ -4,8 +4,9 @@
 //! Rust port of `dsh-plugin-update.sh`: backs up package.json and the lockfile,
 //! runs `pnpm update --latest`, verifies the profile still loads via
 //! `dsh --dump-config`, and rolls back on any failure. On success it schedules
-//! a router restart with systemd-run (+120s). Paths can be overridden with
-//! PROFILE_DIR / LOG_FILE / BACKUP_ROOT / DSH_BIN / ROUTER_UNIT for testing.
+//! a router restart with systemd-run (ROUTER_RESTART_DELAY_SEC, default 120;
+//! 0 disables). Paths can be overridden with PROFILE_DIR / LOG_FILE /
+//! BACKUP_ROOT / DSH_BIN / ROUTER_UNIT for testing.
 //!
 //! ```cargo
 //! [package]
@@ -126,6 +127,16 @@ fn main() -> ExitCode {
         .unwrap_or_else(|_| home().join(".npm-global/bin/dsh").display().to_string());
     let router_unit =
         env::var("ROUTER_UNIT").unwrap_or_else(|_| "dsh-web-agentrouter".to_string());
+    let restart_delay_sec = match env::var("ROUTER_RESTART_DELAY_SEC") {
+        Ok(value) => match value.trim().parse::<u64>() {
+            Ok(delay) => delay,
+            Err(_) => {
+                eprintln!("invalid ROUTER_RESTART_DELAY_SEC={value:?}; falling back to 120");
+                120
+            }
+        },
+        Err(_) => 120,
+    };
     let stamp = local_stamp(true);
     let backup_dir = backup_root.join(&stamp);
 
@@ -248,27 +259,37 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let restart_unit = format!("dsh-plugin-update-restart-{stamp}");
-    let scheduled = Command::new("systemd-run")
-        .args([
-            "--user",
-            "--on-active=120s",
-            &format!("--unit={restart_unit}"),
-            "/usr/bin/systemctl",
-            "--user",
-            "restart",
-            &router_unit,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if scheduled {
-        log_to(&log_file, &format!("update verified; restart scheduled as {restart_unit} (+120s)"));
+    if restart_delay_sec == 0 {
+        log_to(
+            &log_file,
+            "update verified; restart skipped (ROUTER_RESTART_DELAY_SEC=0); manual restart required",
+        );
     } else {
-        log_to(&log_file, "update verified but restart scheduling failed; manual restart required");
+        let restart_unit = format!("dsh-plugin-update-restart-{stamp}");
+        let scheduled = Command::new("systemd-run")
+            .args([
+                "--user",
+                &format!("--on-active={restart_delay_sec}s"),
+                &format!("--unit={restart_unit}"),
+                "/usr/bin/systemctl",
+                "--user",
+                "restart",
+                &router_unit,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if scheduled {
+            log_to(
+                &log_file,
+                &format!("update verified; restart scheduled as {restart_unit} (+{restart_delay_sec}s)"),
+            );
+        } else {
+            log_to(&log_file, "update verified but restart scheduling failed; manual restart required");
+        }
     }
 
     log_to(&log_file, "plugin update done");

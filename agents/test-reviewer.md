@@ -3,7 +3,7 @@ description: テスト品質視点のコードレビュー専門。テストの�
 mode: subagent
 # この file は ~/.agents/agents から生成される。直接編集しない。
 # 正本: ~/.agents/agents/test-reviewer.md / 上書き: ~/.agents/harness/opencode/agents.json
-model: opencode/deepseek-v4.1-flash-free
+model: opencode-go/deepseek-v4.1-flash
 # model: nvidia/z-ai/glm-5.3-flash
 # model: logfare/auto
 permissions:
