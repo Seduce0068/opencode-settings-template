@@ -3,7 +3,7 @@ description: テスト仕様書・テストコード・テストデータの生�
 mode: subagent
 # この file は ~/.agents/agents から生成される。直接編集しない。
 # 正本: ~/.agents/agents/test-author.md / 上書き: ~/.agents/harness/opencode/agents.json
-model: opencode/deepseek-v4.1-flash-free
+model: opencode-go/deepseek-v4.1-flash
 # model: nvidia/z-ai/glm-5.3-flash
 # model: logfare/auto
 permissions:
