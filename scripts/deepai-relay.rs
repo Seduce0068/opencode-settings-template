@@ -110,7 +110,10 @@ fn relay_script_path() -> PathBuf {
     if path.exists() {
         path.canonicalize().unwrap_or(path)
     } else {
-        PathBuf::from("${HOME}/.config/opencode/scripts/deepai-relay.rs")
+        match env::var("HOME") {
+            Ok(home) => PathBuf::from(home).join(".config/opencode/scripts/deepai-relay.rs"),
+            Err(_) => PathBuf::from("deepai-relay.rs"),
+        }
     }
 }
 
