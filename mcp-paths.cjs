@@ -41,8 +41,13 @@ const moduleRoots = [
  * @returns {string | null} Absolute path when it exists, otherwise null.
  */
 function resolveModule(relativeEntry) {
+  if (!relativeEntry || path.isAbsolute(relativeEntry)) return null;
   for (const root of moduleRoots) {
-    const candidate = path.join(root, relativeEntry);
+    const rootResolved = path.resolve(root);
+    const candidate = path.resolve(rootResolved, relativeEntry);
+    if (candidate !== rootResolved && !candidate.startsWith(rootResolved + path.sep)) {
+      continue;
+    }
     if (fs.existsSync(candidate)) return candidate;
   }
   return null;
