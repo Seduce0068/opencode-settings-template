@@ -44,7 +44,7 @@ jobs:
           PY
       - name: 'Guard: opencode.jsonc must stay untracked'
         run: |
-          if git ls-files --error-unmatch opencode.jsonc >/dev/null 2>&1; then
+          if git ls-files | grep -qE '(^|/)opencode\.jsonc$'; then
             echo "opencode.jsonc must not be tracked (contains local API keys)"
             exit 1
           fi

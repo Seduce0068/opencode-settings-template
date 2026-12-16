@@ -22,3 +22,6 @@ OpenCode 向けのグローバル設定・カスタムエージェント定義�
 ## ライセンス
 
 [AGPL-3.0-or-later](./LICENSE)
+
+ただし `references/test/` のカタログは第三者成果物（OWASP の CC BY-SA、NIST の public domain、ISO/IEC 15408 の有償標準等）を含み、
+各対象のライセンスと出典は同ディレクトリの README に従います。
