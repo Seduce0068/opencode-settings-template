@@ -5,5 +5,6 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 cd "$SRC"
 cargo build --release
 mkdir -p "$HOME/.local/bin"
-install -m 0755 "$SRC/target/release/mcp-relay" "$HOME/.local/bin/mcp-relay"
+TARGET_DIR="${CARGO_TARGET_DIR:-$SRC/target}"
+install -m 0755 "$TARGET_DIR/release/mcp-relay" "$HOME/.local/bin/mcp-relay"
 echo "installed: $HOME/.local/bin/mcp-relay"
