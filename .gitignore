@@ -10,6 +10,10 @@ bun.lock
 *.env
 *.env.*
 *.key
+*.pem
+*.crt
+*.p12
+*.pfx
 
 # Cache & Sessions
 browser-session
@@ -42,6 +46,7 @@ opencode.jsonc
 # API keys for custom providers (never commit)
 secrets/
 
-# Python cache
+# Rust / Python build caches
+**/target/
 __pycache__/
 *.pyc
