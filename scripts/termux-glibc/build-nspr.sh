@@ -4,7 +4,7 @@
 # ~/build/nss/nspr-4.40 に展開しておく。
 set -euo pipefail
 
-SRC=$HOME/build/nss/nspr-4.40/nspr
+SRC=/data/data/com.termux/files/home/build/nss/nspr-4.40/nspr
 PREFIX=/data/data/com.termux/files/usr/glibc
 
 cd "$SRC"

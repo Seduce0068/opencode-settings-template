@@ -24,7 +24,6 @@ import os
 import re
 import sqlite3
 import sys
-import urllib.parse
 from pathlib import Path
 
 DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
@@ -97,8 +96,7 @@ def main() -> int:
         print(f"session-links-export: database not found: {args.db}", file=sys.stderr)
         return 2
 
-    db_uri = f"file:{urllib.parse.quote(str(args.db.resolve()), safe='/')}?mode=ro"
-    connection = sqlite3.connect(db_uri, uri=True)
+    connection = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
     x_links: dict[tuple[str, str], dict] = {}
     documents: dict[str, dict] = {}
 
@@ -134,7 +132,7 @@ def main() -> int:
 
     def add_document(url: str, ts: int, source: str, text: str) -> None:
         clean = url.rstrip(".,;:")
-        if X_RE.match(clean) or not is_document(clean):
+        if not is_document(clean):
             return
         record = documents.setdefault(
             clean, {"url": clean, "first": ts, "last": ts, "count": 0, "sources": collections.Counter(), "snippet": ""}
@@ -218,12 +216,7 @@ def main() -> int:
         with path.open("w", encoding="utf-8") as handle:
             handle.write("\t".join(fields) + "\n")
             for row in rows:
-                handle.write(
-                    "\t".join(
-                        re.sub(r"[\t\r\n]+", " ", str(row[field])) for field in fields
-                    )
-                    + "\n"
-                )
+                handle.write("\t".join(str(row[field]).replace("\t", " ") for field in fields) + "\n")
 
     write_tsv(out / "x-links.tsv", x_rows, ["first", "last", "author", "kind", "id", "url", "count", "sources", "snippet"])
     write_tsv(out / "documents.tsv", doc_rows, ["first", "last", "host", "url", "count", "sources"])
@@ -235,7 +228,6 @@ def main() -> int:
         "user_pasted_x": sum(1 for row in x_rows if "user" in row["sources"].split(",")),
     }
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    connection.close()
     print(json.dumps(summary, ensure_ascii=False))
     return 0
 
