@@ -1,7 +1,7 @@
 #!/data/data/com.termux/files/usr/glibc/bin/bash
 set -euo pipefail
 
-SRC=$HOME/build/xdamage/libXdamage-1.1.6
+SRC=/data/data/com.termux/files/home/build/xdamage/libXdamage-1.1.6
 PREFIX=/data/data/com.termux/files/usr/glibc
 
 cd "$SRC"

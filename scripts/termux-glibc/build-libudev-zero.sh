@@ -1,7 +1,7 @@
 #!/data/data/com.termux/files/usr/glibc/bin/bash
 set -euo pipefail
 
-SRC=$HOME/build/udev/libudev-zero-1.0.1
+SRC=/data/data/com.termux/files/home/build/udev/libudev-zero-1.0.1
 PREFIX=/data/data/com.termux/files/usr/glibc
 
 cd "$SRC"
