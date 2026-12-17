@@ -32,6 +32,7 @@ mkdir -p "$(dirname "$log")"
 		exit 1
 	fi
 	report="$(mktemp)"
+trap 'rm -f "$report"' EXIT
 	# doctor exits non-zero when any check reports an error; the JSON report is
 	# still complete, so parse it either way and fail only on unparsable output.
 	"$ragcore" doctor --format json >"$report" 2>&1 || true
