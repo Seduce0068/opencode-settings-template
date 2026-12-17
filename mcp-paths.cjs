@@ -45,10 +45,19 @@ function resolveModule(relativeEntry) {
   for (const root of moduleRoots) {
     const rootResolved = path.resolve(root);
     const candidate = path.resolve(rootResolved, relativeEntry);
-    if (candidate !== rootResolved && !candidate.startsWith(rootResolved + path.sep)) {
+    if (!candidate.startsWith(rootResolved + path.sep)) {
       continue;
     }
-    if (fs.existsSync(candidate)) return candidate;
+    try {
+      const rootReal = fs.realpathSync(rootResolved);
+      const candidateReal = fs.realpathSync(candidate);
+      if (!candidateReal.startsWith(rootReal + path.sep)) {
+        continue;
+      }
+      if (fs.statSync(candidateReal).isFile()) return candidateReal;
+    } catch {
+      continue;
+    }
   }
   return null;
 }
