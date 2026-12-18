@@ -16,7 +16,7 @@
 
 PR 作成前に以下を確認すること。
 
-- `.github/workflows/check.yml`: 追跡ファイルのシークレットパターン検査、`opencode.jsonc` 非追跡ガード、`AGENTS.md` / `skills/*/SKILL.md` 検証。
+- `.github/workflows/check.yml`: 追跡ファイルのシークレットパターン検査、`opencode.jsonc` 非追跡ガード、`AGENTS.md` / `skills/*/SKILL.md` 検証、シェル・Python・JSON 構文検査。
 - `.github/workflows/secret-scan.yml`: `Seduce0068/workflows` の `secret-gates.yml`（SHA ピン留め）によるコミット履歴スキャン。
 
 ```bash
