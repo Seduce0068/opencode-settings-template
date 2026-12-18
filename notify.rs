@@ -161,7 +161,10 @@ impl TypeOverride {
 
 fn config_path() -> Option<PathBuf> {
     if let Ok(path) = env::var(CONFIG_PATH_ENV) {
-        return Some(PathBuf::from(path));
+        let trimmed = path.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
     }
     env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/opencode/notify.toml"))
 }
@@ -216,8 +219,11 @@ impl NotificationType {
 
         if let NotificationType::Wait = self {
             if let Ok(action) = env::var(FOCUS_ACTION_ENV) {
-                if let Some(button) = config.button1.as_mut() {
-                    button.1 = action;
+                let trimmed = action.trim();
+                if !trimmed.is_empty() {
+                    if let Some(button) = config.button1.as_mut() {
+                        button.1 = trimmed.to_string();
+                    }
                 }
             }
         }
@@ -344,9 +350,14 @@ fn send_notification(
         return Ok(());
     }
 
-    cmd.stderr(Stdio::inherit())
+    let status = cmd
+        .stderr(Stdio::inherit())
         .stdout(Stdio::null())
         .status()?;
+
+    if !status.success() {
+        return Err(format!("termux-notification exited with status: {status}").into());
+    }
 
     Ok(())
 }

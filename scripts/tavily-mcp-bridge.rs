@@ -35,6 +35,7 @@ fn main() -> ExitCode {
     let mut child = match Command::new("curl")
         .args([
             "-sS",
+            "--fail",
             "--max-time",
             "60",
             "-X",
@@ -47,7 +48,7 @@ fn main() -> ExitCode {
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
     {
         Ok(child) => child,
@@ -62,6 +63,14 @@ fn main() -> ExitCode {
     let Ok(output) = child.wait_with_output() else {
         return ExitCode::FAILURE;
     };
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        println!(
+            "{}",
+            json!({"error": format!("curl failed ({}): {}", output.status, detail.trim())})
+        );
+        return ExitCode::FAILURE;
+    }
     let raw = String::from_utf8_lossy(&output.stdout);
     match serde_json::from_str::<Value>(&raw) {
         Ok(value) => println!("{value}"),

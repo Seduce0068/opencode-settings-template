@@ -15,12 +15,21 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let Some(home) = env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    else {
+        eprintln!("empty-trash: HOME is not set or empty");
+        std::process::exit(1);
+    };
     let trash = home.join(".local/share/Trash");
     if let Ok(entries) = fs::read_dir(&trash) {
         for entry in entries.flatten() {
             let path = entry.path();
-            let removed = if path.is_dir() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            let removed = if file_type.is_dir() {
                 fs::remove_dir_all(&path)
             } else {
                 fs::remove_file(&path)

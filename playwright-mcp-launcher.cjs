@@ -20,16 +20,18 @@
 "use strict";
 
 const fs = require("node:fs");
-const { resolveModule } = require("./mcp-paths.cjs");
+const { TERMUX_CHROMIUM, hasFlag, resolveModule } = require("./mcp-paths.cjs");
+
+// glibc browser builds are incompatible with Bionic libtermux-exec.so;
+// strip it from LD_PRELOAD for the child process (see scripts/termux-glibc/README.md).
+if (process.env.LD_PRELOAD) {
+  process.env.LD_PRELOAD = process.env.LD_PRELOAD.split(":")
+    .filter((entry) => !entry.includes("libtermux-exec"))
+    .join(":");
+  if (!process.env.LD_PRELOAD) delete process.env.LD_PRELOAD;
+}
 
 const ENTRY = "@playwright/mcp/cli.js";
-const TERMUX_CHROMIUM = "/data/data/com.termux/files/usr/lib/chromium/chrome";
-
-function hasFlag(args, ...names) {
-  return args.some((arg) =>
-    names.some((name) => arg === name || arg.startsWith(`${name}=`)),
-  );
-}
 
 const cli = resolveModule(ENTRY);
 if (!cli) {

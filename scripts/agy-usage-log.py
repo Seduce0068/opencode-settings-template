@@ -73,8 +73,11 @@ def main() -> int:
         if not log_path.exists():
             print(f"no log at {log_path}", file=sys.stderr)
             return 1
-        last = log_path.read_text(encoding="utf-8").strip().splitlines()[-1]
-        print(json.dumps(json.loads(last), ensure_ascii=False, indent=2))
+        lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if not lines:
+            print(f"empty log at {log_path}", file=sys.stderr)
+            return 1
+        print(json.dumps(json.loads(lines[-1]), ensure_ascii=False, indent=2))
         return 0
 
     payload = fetch()

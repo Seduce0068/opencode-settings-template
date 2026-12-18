@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -61,10 +62,18 @@ QUESTIONS = {
 
 def read_state(path: Path, limit: int) -> str:
     text = path.read_text(encoding="utf-8", errors="replace")
-    head = text[: limit * 4 // 5]
-    tail = text[-limit // 5 :] if len(text) > limit else ""
-    state = head + ("\n\n[...]\n\n" + tail if tail else "")
-    return state[:limit]
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    marker = "\n\n[...]\n\n"
+    if limit <= len(marker):
+        return text[:limit]
+    budget = limit - len(marker)
+    tail_len = budget // 5
+    head_len = budget - tail_len
+    tail = text[-tail_len:] if tail_len > 0 else ""
+    return text[:head_len] + marker + tail
 
 
 def cache_key(model: str, state: str) -> str:
@@ -98,11 +107,24 @@ def score_file(path: Path, key: str, model: str, limit: int, timeout: float, cac
     key_hash = cache_key(model, state)
     cached = CACHE_DIR / f"{key_hash}.json"
     if cache and cached.exists():
-        return json.loads(cached.read_text())
+        try:
+            return json.loads(cached.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
     result = request(key, model, state, timeout)
     if cache:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        cached.write_text(json.dumps(result))
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{key_hash}.", suffix=".tmp", dir=CACHE_DIR)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(result, fh, ensure_ascii=False)
+            os.replace(tmp_name, cached)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
     return result
 
 

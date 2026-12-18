@@ -104,5 +104,5 @@ fn main() {
         }
     }
 
-    println!("Done. Verify with: ~/.config/opencode/scripts/check-providers.sh");
+    println!("Done. Verify with: ~/.config/opencode/scripts/check-providers.rs");
 }

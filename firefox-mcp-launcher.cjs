@@ -19,15 +19,9 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { resolveModule, spawnNode } = require("./mcp-paths.cjs");
+const { hasFlag, resolveModule, spawnNode } = require("./mcp-paths.cjs");
 
 const ENTRY = "@mozilla/firefox-mcp/dist/index.js";
-
-function hasFlag(args, ...names) {
-  return args.some((arg) =>
-    names.some((name) => arg === name || arg.startsWith(`${name}=`)),
-  );
-}
 
 function findFirefoxInPath() {
   const pathEnv = process.env.PATH || "";
@@ -40,7 +34,9 @@ function findFirefoxInPath() {
       const full = path.join(dir, bin);
       try {
         fs.accessSync(full, fs.constants.X_OK);
-        return fs.realpathSync(full);
+        if (fs.statSync(full).isFile()) {
+          return fs.realpathSync(full);
+        }
       } catch {
         // continue
       }
@@ -73,7 +69,7 @@ if (
 ) {
   const home = process.env.HOME || os.homedir();
   const profileDir = path.join(home, ".local", "share", "firefox-mcp-profile");
-  fs.mkdirSync(profileDir, { recursive: true });
+  fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
   args.push("--profile-path", profileDir);
 }
 

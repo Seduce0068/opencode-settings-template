@@ -1,5 +1,5 @@
 #!/usr/bin/env rust-script
-//! Lightweight CLI for Gemini Decisions API (`gemini-decision-1`).
+//! Lightweight CLI for Gemini Decisions API (`gemini-decision-2`).
 //!
 //! Sends typed closed-ended questions (`noul` / `choice` / `score`) over shared
 //! input and returns calibrated probabilities with 0 output tokens.
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const DEFAULT_MODEL: &str = "gemini-decision-1";
+const DEFAULT_MODEL: &str = "gemini-decision-2";
 const DEFAULT_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/decisions";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -740,7 +740,7 @@ mod tests {
             "--dry-run".into(),
             "--no-cache".into(),
             "--model".into(),
-            "gemini-decision-1".into(),
+            "gemini-decision-2".into(),
         ])
         .unwrap();
         assert_eq!(cfg.input_text.as_deref(), Some("hello"));
@@ -768,7 +768,7 @@ mod tests {
         };
         assert_eq!(
             root.get("model"),
-            Some(&JsonVal::Str("gemini-decision-1".into()))
+            Some(&JsonVal::Str("gemini-decision-2".into()))
         );
         assert_eq!(
             root.get("input"),
