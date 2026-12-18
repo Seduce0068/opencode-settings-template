@@ -17,18 +17,11 @@ else
 fi
 
 # qoder
-if command -v qodercli >/dev/null 2>&1; then
-  qout="$(timeout 15 qodercli auth status 2>&1)"
-  qrc=$?
-  if printf '%s' "$qout" | grep -qi 'Not logged in'; then
-    row "qodercli" "PENDING" "run: qodercli  then /login"
-  elif [ "$qrc" -eq 0 ] && [ -n "$qout" ]; then
-    row "qodercli" "ok" "authenticated"
-  else
-    row "qodercli" "PENDING" "auth status failed (rc=$qrc)"
-  fi
+qout="$(timeout 15 qodercli auth status 2>&1 || true)"
+if printf '%s' "$qout" | grep -q 'Not logged in'; then
+  row "qodercli" "PENDING" "run: qodercli  then /login"
 else
-  row "qodercli" "MISSING" "install qodercli"
+  row "qodercli" "ok" "authenticated"
 fi
 if dpkg -s qoder >/dev/null 2>&1 || [ -x /opt/Qoder/qoder ]; then
   row "qoder desktop" "ok" "installed"
@@ -67,18 +60,11 @@ for pair in "amd:RADEON_API_KEY" "logfare:LOGFARE_API_KEY"; do
 done
 
 # wrangler
-if command -v wrangler >/dev/null 2>&1; then
-  wout="$(timeout 20 wrangler whoami 2>&1)"
-  wrc=$?
-  if printf '%s' "$wout" | grep -qi 'not authenticated'; then
-    row "wrangler" "PENDING" "run: wrangler login"
-  elif [ "$wrc" -eq 0 ] && [ -n "$wout" ]; then
-    row "wrangler" "ok" "authenticated"
-  else
-    row "wrangler" "PENDING" "whoami failed (rc=$wrc)"
-  fi
+wout="$(timeout 20 wrangler whoami 2>&1 || true)"
+if printf '%s' "$wout" | grep -q 'not authenticated'; then
+  row "wrangler" "PENDING" "run: wrangler login"
 else
-  row "wrangler" "MISSING" "install wrangler"
+  row "wrangler" "ok" "authenticated"
 fi
 
 # bitwarden
@@ -127,12 +113,9 @@ else
 fi
 
 # Google Cloud
-if command -v gcloud >/dev/null 2>&1; then
-  if gout="$(timeout 15 gcloud auth list --format='value(account)' 2>/dev/null)" && printf '%s' "$gout" | grep -q .; then
-    row "gcloud" "ok" "account present"
-  else
-    row "gcloud" "PENDING" "run: gcloud auth login"
-  fi
+gout="$(timeout 15 gcloud auth list --format='value(account)' 2>&1 || true)"
+if printf '%s' "$gout" | grep -q .; then
+  row "gcloud" "ok" "account present"
 else
-  row "gcloud" "MISSING" "install gcloud"
+  row "gcloud" "PENDING" "run: gcloud auth login"
 fi

@@ -9,8 +9,7 @@ cargo build --release
 
 echo "2/3 バイナリを配置"
 mkdir -p "$HOME/.local/bin"
-TARGET_DIR="${CARGO_TARGET_DIR:-$SRC/target}"
-install -m 0755 "$TARGET_DIR/release/dsh-ctl" "$HOME/.local/bin/dsh-ctl"
+install -m 0755 "$SRC/target/release/dsh-ctl" "$HOME/.local/bin/dsh-ctl"
 
 echo "3/3 .desktop を配置"
 mkdir -p "$HOME/.local/share/applications"
