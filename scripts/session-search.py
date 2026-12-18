@@ -12,7 +12,6 @@ import os
 import sqlite3
 import sys
 import time
-import urllib.parse
 from pathlib import Path
 
 SOURCE = Path(os.environ.get(
@@ -36,7 +35,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 
 def connect_source() -> sqlite3.Connection:
-    uri = f"file:{urllib.parse.quote(str(SOURCE.resolve()), safe='/')}?mode=ro"
+    uri = f"file:{SOURCE}?mode=ro"
     con = sqlite3.connect(uri, uri=True)
     con.row_factory = sqlite3.Row
     return con
@@ -103,27 +102,17 @@ def rebuild(idx: sqlite3.Connection) -> int:
 def search(idx: sqlite3.Connection, query: str, limit: int) -> list[sqlite3.Row]:
     # Trigram needs >= 3 characters; fall back to LIKE for shorter queries.
     if len(query.strip()) < 3:
-        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         return idx.execute(
             "SELECT session_id, role, time_created, text FROM docs "
-            "WHERE text LIKE ? ESCAPE '\\' ORDER BY time_created DESC LIMIT ?",
-            (f"%{escaped}%", limit),
+            "WHERE text LIKE ? ORDER BY time_created DESC LIMIT ?",
+            (f"%{query}%", limit),
         ).fetchall()
-    try:
-        return idx.execute(
-            "SELECT session_id, role, time_created, "
-            "snippet(docs, 0, '[', ']', '…', 24) AS text "
-            "FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?",
-            (query, limit),
-        ).fetchall()
-    except sqlite3.OperationalError:
-        quoted = '"' + query.replace('"', '""') + '"'
-        return idx.execute(
-            "SELECT session_id, role, time_created, "
-            "snippet(docs, 0, '[', ']', '…', 24) AS text "
-            "FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?",
-            (quoted, limit),
-        ).fetchall()
+    return idx.execute(
+        "SELECT session_id, role, time_created, "
+        "snippet(docs, 0, '[', ']', '…', 24) AS text "
+        "FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?",
+        (query, limit),
+    ).fetchall()
 
 
 def main() -> int:

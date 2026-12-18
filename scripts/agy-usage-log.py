@@ -33,10 +33,7 @@ def fetch() -> dict:
     )
     if result.returncode != 0:
         raise SystemExit(f"agy usage failed ({result.returncode}): {result.stderr.strip()[:400]}")
-    try:
-        payload = json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise SystemExit(f"agy usage returned invalid JSON: {exc}") from None
+    payload = json.loads(result.stdout)
     if payload.get("status") != "SUCCESS":
         raise SystemExit(f"agy usage status={payload.get('status')!r}")
     return payload
@@ -76,11 +73,8 @@ def main() -> int:
         if not log_path.exists():
             print(f"no log at {log_path}", file=sys.stderr)
             return 1
-        lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        if not lines:
-            print(f"empty log at {log_path}", file=sys.stderr)
-            return 1
-        print(json.dumps(json.loads(lines[-1]), ensure_ascii=False, indent=2))
+        last = log_path.read_text(encoding="utf-8").strip().splitlines()[-1]
+        print(json.dumps(json.loads(last), ensure_ascii=False, indent=2))
         return 0
 
     payload = fetch()
@@ -95,10 +89,7 @@ def main() -> int:
 
     for item in buckets:
         pct = item["remaining_fraction"] * 100
-        group = str(item.get("group") or "-")
-        window = str(item.get("window") or "-")
-        reset = str(item.get("reset_time") or "-")
-        print(f"{group:<26} {window:<7} remaining {pct:5.1f}%  reset {reset}")
+        print(f"{item['group']:<26} {item['window']:<7} remaining {pct:5.1f}%  reset {item['reset_time']}")
     print(f"appended: {log_path}")
     return 0
 
