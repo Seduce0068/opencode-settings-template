@@ -71,3 +71,17 @@ jobs:
               print('invalid skills:', bad[:10]); raise SystemExit(1)
           print('skills: OK')
           PY
+      - name: Syntax checks (shell, Python, JSON)
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r f; do
+            bash -n "$f"
+          done < <(git ls-files '*.sh' 'scripts/opencode-free')
+          while IFS= read -r f; do
+            python3 -m py_compile "$f"
+          done < <(git ls-files '*.py')
+          while IFS= read -r f; do
+            python3 -m json.tool "$f" >/dev/null
+          done < <(git ls-files '*.json')
+          echo 'syntax: OK'

@@ -14,7 +14,14 @@ install -m 0755 "$TARGET_DIR/release/dsh-ctl" "$HOME/.local/bin/dsh-ctl"
 
 echo "3/3 .desktop を配置"
 mkdir -p "$HOME/.local/share/applications"
-install -m 0644 "$SRC"/desktop/dsh-*.desktop "$HOME/.local/share/applications/"
+home_esc="${HOME//\\/\\\\}"
+home_esc="${home_esc//&/\\&}"
+home_esc="${home_esc//|/\\|}"
+for f in "$SRC"/desktop/dsh-*.desktop; do
+  dest="$HOME/.local/share/applications/$(basename "$f")"
+  sed "s|%h|${home_esc}|g" "$f" > "$dest"
+  chmod 0644 "$dest"
+done
 
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$HOME/.local/share/applications" || true
