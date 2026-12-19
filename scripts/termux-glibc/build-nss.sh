@@ -16,8 +16,9 @@ make all USE_64=1 WARNING_CFLAGS="-Wno-error" \
 
 shopt -s nullglob
 dists=("$SRC/../dist"/Linux*_aarch64_cc_glibc_PTH_64_DBG.OBJ)
-if [ ${#dists[@]} -eq 0 ]; then
-  echo "error: NSS dist directory not found under $SRC/../dist" >&2
+shopt -u nullglob
+if [ "${#dists[@]}" -eq 0 ]; then
+  echo "build-nss: no dist directory found under $SRC/../dist" >&2
   exit 1
 fi
 DIST="${dists[0]}"

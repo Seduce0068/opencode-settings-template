@@ -86,9 +86,12 @@ def main() -> int:
         "captured_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "buckets": buckets,
     }
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("a", encoding="utf-8") as handle:
+    log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(log_path.parent, 0o700)
+    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    os.chmod(log_path, 0o600)
 
     for item in buckets:
         pct = item["remaining_fraction"] * 100

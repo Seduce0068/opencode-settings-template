@@ -161,12 +161,17 @@ function log(line: string): void {
  * 作成できたインスタンスだけが true を受け取り、グローバルで 1 回の通知になる。
  * claim ディレクトリの障害時は fail-open (重複を許容) で true を返す。
  */
+function sanitizeSegment(raw: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9_-]/g, "_")
+  return cleaned.length > 0 ? cleaned : "unknown"
+}
+
 function claim(eventID: string): boolean {
-  const name = eventID.replace(/[^A-Za-z0-9_.-]/g, "_")
+  const name = sanitizeSegment(eventID)
   try {
-    mkdirSync(CLAIM_DIR, { recursive: true })
+    mkdirSync(CLAIM_DIR, { recursive: true, mode: 0o700 })
     try {
-      closeSync(openSync(join(CLAIM_DIR, name), "wx"))
+      closeSync(openSync(join(CLAIM_DIR, name), "wx", 0o600))
     } catch (error) {
       if ((error as { code?: string }).code === "EEXIST") {
         if (DEBUG) {
@@ -226,14 +231,15 @@ function sweepDir(dir: string, ttlMs: number): void {
 }
 
 /** バックグラウンド作業マーカーを登録する (冪等)。 */
-function addJob(name: string): void {
+function addJob(sessionID: string, kind: "shell" | "child", jobID: string): void {
+  const safeSession = sanitizeSegment(sessionID)
+  const name = `${safeSession}__${kind}__${sanitizeSegment(jobID)}`
   try {
-    mkdirSync(JOB_DIR, { recursive: true })
-    closeSync(openSync(join(JOB_DIR, name), "w"))
-    const sessionID = name.slice(0, name.indexOf("__"))
-    if (sessionID) {
-      backgroundActivity.add(sessionID)
-      cancelCompletionTimer(sessionID)
+    mkdirSync(JOB_DIR, { recursive: true, mode: 0o700 })
+    closeSync(openSync(join(JOB_DIR, name), "w", 0o600))
+    if (safeSession) {
+      backgroundActivity.add(safeSession)
+      cancelCompletionTimer(safeSession)
     }
     if (DEBUG) {
       log(`bg-add ${name}`)
@@ -245,7 +251,8 @@ function addJob(name: string): void {
 }
 
 /** サフィックスに一致する作業マーカーを削除する (冪等)。 */
-function removeJobs(suffix: string): void {
+function removeJobs(kind: "shell" | "child", jobID: string): void {
+  const suffix = `__${kind}__${sanitizeSegment(jobID)}`
   try {
     const affectedSessions = new Set<string>()
     for (const name of readdirSync(JOB_DIR)) {
@@ -275,7 +282,7 @@ function removeJobs(suffix: string): void {
 /** セッションに未完了のバックグラウンド作業があるか (判定不能時は false)。 */
 function hasPending(sessionID: string): boolean {
   try {
-    const prefix = `${sessionID}__`
+    const prefix = `${sanitizeSegment(sessionID)}__`
     for (const name of readdirSync(JOB_DIR)) {
       if (name.startsWith(prefix)) {
         return true
@@ -371,28 +378,28 @@ async function handle(ctx: PluginContextLike, event: OpenCodeEvent): Promise<voi
   if (type === "shell.created") {
     const info = data?.info
     if (info?.id && info.metadata?.sessionID) {
-      addJob(`${info.metadata.sessionID}__shell__${info.id}`)
+      addJob(info.metadata.sessionID, "shell", info.id)
     }
     return
   }
 
   if (type === "shell.exited") {
     if (typeof data?.id === "string" && data.id.length > 0) {
-      removeJobs(`__shell__${data.id}`)
+      removeJobs("shell", data.id)
     }
     return
   }
 
   if (type === "session.created") {
     if (sessionID && typeof data?.parentID === "string") {
-      addJob(`${data.parentID}__child__${sessionID}`)
+      addJob(data.parentID, "child", sessionID)
     }
     return
   }
 
   if (type === "session.deleted") {
     if (sessionID) {
-      removeJobs(`__child__${sessionID}`)
+      removeJobs("child", sessionID)
     }
     return
   }
@@ -417,14 +424,14 @@ async function handle(ctx: PluginContextLike, event: OpenCodeEvent): Promise<voi
   // 子セッション (subagent) 実行のマーカー維持 (terminal は interrupted も含む)。
   if (isExecution && sessionID) {
     if (type === "session.execution.started") {
-      cancelCompletionTimer(sessionID)
+      cancelCompletionTimer(sanitizeSegment(sessionID))
     }
     const parentID = session?.parentID
     if (typeof parentID === "string" && parentID.length > 0) {
       if (type === "session.execution.started") {
-        addJob(`${parentID}__child__${sessionID}`)
+        addJob(parentID, "child", sessionID)
       } else {
-        removeJobs(`__child__${sessionID}`)
+        removeJobs("child", sessionID)
       }
     }
   }
@@ -443,13 +450,14 @@ async function handle(ctx: PluginContextLike, event: OpenCodeEvent): Promise<voi
     typeof event.id === "string" && event.id.length > 0
       ? event.id
       : `${type}:${sessionID ?? "unknown"}:${String(event.created ?? "unknown")}`
-  if (type === "session.execution.succeeded" && sessionID && backgroundActivity.has(sessionID)) {
-    const pending = pendingCompletions.get(sessionID)
+  const safeSessionID = sessionID ? sanitizeSegment(sessionID) : undefined
+  if (type === "session.execution.succeeded" && safeSessionID && backgroundActivity.has(safeSessionID)) {
+    const pending = pendingCompletions.get(safeSessionID)
     if (pending?.timer) {
       clearTimeout(pending.timer)
     }
-    pendingCompletions.set(sessionID, { eventID: claimKey, title })
-    scheduleCompletion(sessionID)
+    pendingCompletions.set(safeSessionID, { eventID: claimKey, title })
+    scheduleCompletion(safeSessionID)
     return
   }
 
