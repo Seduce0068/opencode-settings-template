@@ -22,6 +22,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const home = process.env.HOME || os.homedir();
+const TERMUX_CHROMIUM = "/data/data/com.termux/files/usr/lib/chromium/chrome";
 
 const moduleRoots = [
   process.env.OPENCODE_NODE_MODULES,
@@ -34,6 +35,20 @@ const moduleRoots = [
 ].filter((root) => typeof root === "string" && root.length > 0);
 
 /**
+ * Check whether any of the given CLI flag names is already present in args,
+ * either as a standalone token (`--flag`) or with `=` (`--flag=value`).
+ *
+ * @param {string[]} args Argument list to inspect.
+ * @param {...string} names Flag names to match.
+ * @returns {boolean}
+ */
+function hasFlag(args, ...names) {
+  return args.some((arg) =>
+    names.some((name) => arg === name || arg.startsWith(`${name}=`)),
+  );
+}
+
+/**
  * Resolve a package entry point relative to one of the known module roots.
  *
  * @param {string} relativeEntry Path under node_modules, e.g.
@@ -41,8 +56,19 @@ const moduleRoots = [
  * @returns {string | null} Absolute path when it exists, otherwise null.
  */
 function resolveModule(relativeEntry) {
+  if (typeof relativeEntry !== "string" || relativeEntry.length === 0) {
+    return null;
+  }
+  if (path.isAbsolute(relativeEntry)) {
+    return null;
+  }
   for (const root of moduleRoots) {
-    const candidate = path.join(root, relativeEntry);
+    const resolvedRoot = path.resolve(root);
+    const candidate = path.resolve(resolvedRoot, relativeEntry);
+    const rel = path.relative(resolvedRoot, candidate);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+      continue;
+    }
     if (fs.existsSync(candidate)) return candidate;
   }
   return null;
@@ -76,4 +102,4 @@ function spawnNode(entry, args) {
   });
 }
 
-module.exports = { moduleRoots, resolveModule, spawnNode };
+module.exports = { TERMUX_CHROMIUM, hasFlag, moduleRoots, resolveModule, spawnNode };

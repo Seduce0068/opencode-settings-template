@@ -25,6 +25,41 @@ fn ok_response(id: Value, result: Value) -> Value {
     ])
 }
 
+fn relay_tool_object(prefix: &str, suffix: &str, def: Option<&Value>) -> Value {
+    let description = def
+        .and_then(|d| d.get("description"))
+        .and_then(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| format!("{} の {} を呼ぶ（mcp-relay 経由）", prefix, suffix));
+    let input_schema = def
+        .and_then(|d| d.get("inputSchema"))
+        .cloned()
+        .unwrap_or_else(|| {
+            object(vec![
+                ("type", string("object")),
+                ("properties", object(vec![])),
+            ])
+        });
+    object(vec![
+        ("name", string(format!("{prefix}__{suffix}"))),
+        ("description", string(description)),
+        ("inputSchema", input_schema),
+    ])
+}
+
+fn search_hit_object(prefix: &str, namespaced_name: &str, def: Option<&Value>) -> Value {
+    let mut hit = vec![
+        ("name", string(namespaced_name.to_string())),
+        ("backend", string(prefix.to_string())),
+    ];
+    if let Some(Value::String(description)) = def.and_then(|d| d.get("description")) {
+        hit.push(("description", string(description.clone())));
+    }
+    object(hit)
+}
+
 pub fn handle(request: &Value, backends: &mut [Backend]) -> Option<Value> {
     let method = match request.get("method") {
         Some(Value::String(m)) => m.clone(),
@@ -40,7 +75,10 @@ pub fn handle(request: &Value, backends: &mut [Backend]) -> Option<Value> {
                 ("capabilities", object(vec![("tools", object(vec![]))])),
                 (
                     "serverInfo",
-                    object(vec![("name", string("mcp-relay")), ("version", string("0.1.0"))]),
+                    object(vec![
+                        ("name", string("mcp-relay")),
+                        ("version", string("0.1.0")),
+                    ]),
                 ),
             ]);
             Some(ok_response(id, result))
@@ -54,23 +92,11 @@ pub fn handle(request: &Value, backends: &mut [Backend]) -> Option<Value> {
                     let suffix = name
                         .strip_prefix(&format!("{}__", backend.prefix))
                         .unwrap_or(&name);
-                    tools.push(object(vec![
-                        ("name", string(name.clone())),
-                        (
-                            "description",
-                            string(format!(
-                                "{} の {} を呼ぶ（mcp-relay 経由）",
-                                backend.prefix, suffix
-                            )),
-                        ),
-                        (
-                            "inputSchema",
-                            object(vec![
-                                ("type", string("object")),
-                                ("properties", object(vec![])),
-                            ]),
-                        ),
-                    ]));
+                    tools.push(relay_tool_object(
+                        &backend.prefix,
+                        suffix,
+                        backend.tool_def(suffix),
+                    ));
                 }
             }
             // Phase 2 のファサード。全ツールを並べずに 2 本から到達できるようにする。
@@ -116,7 +142,10 @@ pub fn handle(request: &Value, backends: &mut [Backend]) -> Option<Value> {
                     ]),
                 ),
             ]));
-            Some(ok_response(id, object(vec![("tools", Value::Array(tools))])))
+            Some(ok_response(
+                id,
+                object(vec![("tools", Value::Array(tools))]),
+            ))
         }
         "search_tools" => {
             let query = match params.get("query") {
@@ -136,10 +165,14 @@ pub fn handle(request: &Value, backends: &mut [Backend]) -> Option<Value> {
                 }
                 for name in backend.namespaced_tools() {
                     if name.to_lowercase().contains(&query) {
-                        hits.push(object(vec![
-                            ("name", string(name.clone())),
-                            ("backend", string(backend.prefix.clone())),
-                        ]));
+                        let suffix = name
+                            .strip_prefix(&format!("{}__", backend.prefix))
+                            .unwrap_or(&name);
+                        hits.push(search_hit_object(
+                            &backend.prefix,
+                            &name,
+                            backend.tool_def(suffix),
+                        ));
                     }
                 }
             }
@@ -210,5 +243,49 @@ fn dispatch_tools_call(id: Value, params: &Value, backends: &mut [Backend]) -> O
             Some(response)
         }
         Err(e) => Some(error_response(id, -32603, &format!("downstream: {e}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relay_tool_object_passes_through_schema_and_description() {
+        let def = crate::json::parse(
+            r#"{"name":"echo","description":"downstream desc","inputSchema":{"type":"object","properties":{"x":{"type":"string"}},"required":["x"]}}"#,
+        )
+        .unwrap();
+        let obj = relay_tool_object("fake", "echo", Some(&def));
+        assert_eq!(obj.get("name"), Some(&string("fake__echo")));
+        assert_eq!(obj.get("description"), Some(&string("downstream desc")));
+        let schema = obj.get("inputSchema").unwrap();
+        assert_eq!(
+            schema.get("required"),
+            Some(&Value::Array(vec![string("x")]))
+        );
+    }
+
+    #[test]
+    fn search_hit_object_includes_description_when_present() {
+        let def = crate::json::parse(r#"{"name":"echo","description":"downstream desc"}"#).unwrap();
+        let hit = search_hit_object("fake", "fake__echo", Some(&def));
+        assert_eq!(hit.get("name"), Some(&string("fake__echo")));
+        assert_eq!(hit.get("description"), Some(&string("downstream desc")));
+        let bare = search_hit_object("fake", "fake__echo", None);
+        assert_eq!(bare.get("description"), None);
+    }
+
+    #[test]
+    fn relay_tool_object_falls_back_without_definition() {
+        let obj = relay_tool_object("fake", "echo", None);
+        assert_eq!(obj.get("name"), Some(&string("fake__echo")));
+        assert!(
+            matches!(obj.get("description"), Some(Value::String(s)) if s.contains("mcp-relay 経由"))
+        );
+        assert_eq!(
+            obj.get("inputSchema").and_then(|s| s.get("properties")),
+            Some(&object(vec![]))
+        );
     }
 }

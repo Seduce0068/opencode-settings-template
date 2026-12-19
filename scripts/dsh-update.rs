@@ -30,8 +30,14 @@ const PKG: &str = "@deepseek-ai/dsh";
 const ALLOW_SCRIPTS: &str = "@deepseek-ai/dsh-subprocess-local,@google/genai,esbuild,koffi,node-pty,openclaw,protobufjs";
 const DEFAULT_RESTART_DELAY_SEC: u64 = 120;
 
-fn home() -> PathBuf {
-    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+fn env_non_empty(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+fn home() -> Option<PathBuf> {
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 fn local_stamp(compact: bool) -> String {
@@ -221,14 +227,18 @@ fn run_patch_gate_manifests(
 }
 
 fn main() -> ExitCode {
-    let npm = env::var("NPM_BIN").unwrap_or_else(|_| "/usr/bin/npm".to_string());
-    let dsh = env::var("DSH_BIN")
-        .unwrap_or_else(|_| home().join(".npm-global/bin/dsh").display().to_string());
-    let log_path = env::var("DSH_UPDATE_LOG")
+    let Some(home_dir) = home() else {
+        eprintln!("HOME is not set or empty");
+        return ExitCode::FAILURE;
+    };
+    let npm = env_non_empty("NPM_BIN").unwrap_or_else(|| "/usr/bin/npm".to_string());
+    let dsh = env_non_empty("DSH_BIN")
+        .unwrap_or_else(|| home_dir.join(".npm-global/bin/dsh").display().to_string());
+    let log_path = env_non_empty("DSH_UPDATE_LOG")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| home().join(".local/share/dsh-update.log"));
-    let patch_gate_bin = env::var("PATCH_GATE_BIN")
-        .unwrap_or_else(|_| home().join(".cargo/bin/patch-gate").display().to_string());
+        .unwrap_or_else(|| home_dir.join(".local/share/dsh-update.log"));
+    let patch_gate_bin = env_non_empty("PATCH_GATE_BIN")
+        .unwrap_or_else(|| home_dir.join(".cargo/bin/patch-gate").display().to_string());
     let manifests = parse_manifest_list(env::var("PATCH_GATE_MANIFESTS").ok().as_deref());
     let restart_delay_sec = parse_restart_delay(env::var("DSH_RESTART_DELAY_SEC").ok().as_deref());
 
@@ -292,7 +302,7 @@ fn main() -> ExitCode {
         }
     }
 
-    let helper = home().join(
+    let helper = home_dir.join(
         ".npm-global/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-subprocess-local",
     );
     if helper.is_dir() {

@@ -20,7 +20,7 @@ use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode, ExitStatus, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const VERIFY_PATTERN: [&str; 5] = [
@@ -31,8 +31,17 @@ const VERIFY_PATTERN: [&str; 5] = [
     "syntaxerror",
 ];
 
-fn home() -> PathBuf {
-    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+const MAX_SNIPPET_LINES: usize = 15;
+const MAX_SNIPPET_CHARS: usize = 1500;
+
+fn env_non_empty(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+fn home() -> Option<PathBuf> {
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 fn local_stamp(compact: bool) -> String {
@@ -45,7 +54,12 @@ fn local_stamp(compact: bool) -> String {
     let rem = local.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
     if compact {
-        format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", rem / 3600, (rem % 3600) / 60, rem % 60)
+        format!(
+            "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
+            rem / 3600,
+            (rem % 3600) / 60,
+            rem % 60
+        )
     } else {
         format!(
             "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}+09:00",
@@ -71,14 +85,106 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 fn log_to(path: &Path, message: &str) {
+    let line = format!("[{}] {message}", local_stamp(false));
+    eprintln!("{line}");
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "[{}] {message}", local_stamp(false));
+        let _ = writeln!(file, "{line}");
     }
 }
 
-fn copy(from: &Path, to: &Path) {
+fn sanitize_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\x1b' => {
+                if matches!(chars.peek(), Some('[')) {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+            }
+            '\r' => {
+                if matches!(chars.peek(), Some('\n')) {
+                    chars.next();
+                }
+                out.push('\n');
+            }
+            '\n' | '\t' => out.push(ch),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn bounded_tail_snippet(text: &str, max_lines: usize, max_chars: usize) -> String {
+    if max_lines == 0 || max_chars == 0 {
+        return String::new();
+    }
+    let sanitized = sanitize_text(text);
+    let lines: Vec<&str> = sanitized
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let start = lines.len().saturating_sub(max_lines);
+    let tail = lines[start..].join("\n");
+    let count = tail.chars().count();
+    if count <= max_chars {
+        return tail;
+    }
+    if max_chars > 3 {
+        let keep = max_chars - 3;
+        let suffix: String = tail.chars().skip(count - keep).collect();
+        format!("...{suffix}")
+    } else {
+        tail.chars().skip(count - max_chars).collect()
+    }
+}
+
+fn format_exit_status(status: ExitStatus) -> String {
+    match status.code() {
+        Some(code) => format!("exit code {code}"),
+        None => format!("terminated ({status})"),
+    }
+}
+
+fn format_output_snippet(output: &Output) -> String {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = match (stdout.trim().is_empty(), stderr.trim().is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => stdout.into_owned(),
+        (true, false) => stderr.into_owned(),
+        (false, false) => format!("stdout:\n{stdout}\nstderr:\n{stderr}"),
+    };
+    bounded_tail_snippet(&combined, MAX_SNIPPET_LINES, MAX_SNIPPET_CHARS)
+}
+
+fn match_verify_pattern(stderr_text: &str) -> Option<&'static str> {
+    let lower = stderr_text.to_lowercase();
+    VERIFY_PATTERN
+        .iter()
+        .copied()
+        .find(|pattern| lower.contains(pattern))
+}
+
+fn copy(from: &Path, to: &Path, log_file: &Path) -> bool {
     if let Err(err) = fs::copy(from, to) {
-        eprintln!("copy {} -> {} failed: {err}", from.display(), to.display());
+        log_to(
+            log_file,
+            &format!("copy {} -> {} failed: {err}", from.display(), to.display()),
+        );
+        false
+    } else {
+        true
     }
 }
 
@@ -89,13 +195,31 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn run_status(cmd: &mut Command) -> bool {
-    cmd.stdin(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+fn run_logged(cmd: &mut Command, label: &str, log_file: &Path) -> bool {
+    match cmd.stdin(Stdio::null()).output() {
+        Ok(output) if output.status.success() => true,
+        Ok(output) => {
+            let status_desc = format_exit_status(output.status);
+            let snippet = format_output_snippet(&output);
+            if snippet.is_empty() {
+                log_to(
+                    log_file,
+                    &format!("{label} failed ({status_desc}; no output)"),
+                );
+            } else {
+                log_to(
+                    log_file,
+                    &format!("{label} failed ({status_desc}); output tail:\n{snippet}"),
+                );
+            }
+            false
+        }
+        Err(err) => {
+            log_to(log_file, &format!("{label} failed to spawn: {err}"));
+            false
+        }
+    }
 }
-
 
 fn version_of(path: &Path, name: &str) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
@@ -113,20 +237,24 @@ fn version_of(path: &Path, name: &str) -> Option<String> {
 }
 
 fn main() -> ExitCode {
-    let profile = env::var("PROFILE").unwrap_or_else(|_| "web".to_string());
-    let profile_dir = env::var("PROFILE_DIR")
+    let Some(home_dir) = home() else {
+        eprintln!("HOME is not set or empty");
+        return ExitCode::FAILURE;
+    };
+    let profile = env_non_empty("PROFILE").unwrap_or_else(|| "web".to_string());
+    let profile_dir = env_non_empty("PROFILE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| home().join(format!(".dsh/profiles/{profile}")));
-    let log_file = env::var("LOG_FILE")
+        .unwrap_or_else(|| home_dir.join(format!(".dsh/profiles/{profile}")));
+    let log_file = env_non_empty("LOG_FILE")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| home().join(".local/share/dsh-plugin-update.log"));
-    let backup_root = env::var("BACKUP_ROOT")
+        .unwrap_or_else(|| home_dir.join(".local/share/dsh-plugin-update.log"));
+    let backup_root = env_non_empty("BACKUP_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| home().join(".local/share/dsh-plugin-update-backups"));
-    let dsh_bin = env::var("DSH_BIN")
-        .unwrap_or_else(|_| home().join(".npm-global/bin/dsh").display().to_string());
+        .unwrap_or_else(|| home_dir.join(".local/share/dsh-plugin-update-backups"));
+    let dsh_bin = env_non_empty("DSH_BIN")
+        .unwrap_or_else(|| home_dir.join(".npm-global/bin/dsh").display().to_string());
     let router_unit =
-        env::var("ROUTER_UNIT").unwrap_or_else(|_| "dsh-web-agentrouter".to_string());
+        env_non_empty("ROUTER_UNIT").unwrap_or_else(|| "dsh-web-agentrouter".to_string());
     let restart_delay_sec = match env::var("ROUTER_RESTART_DELAY_SEC") {
         Ok(value) => match value.trim().parse::<u64>() {
             Ok(delay) => delay,
@@ -144,7 +272,10 @@ fn main() -> ExitCode {
         let _ = fs::create_dir_all(parent);
     }
     if let Err(err) = fs::create_dir_all(&backup_dir) {
-        eprintln!("cannot create backup dir {}: {err}", backup_dir.display());
+        log_to(
+            &log_file,
+            &format!("cannot create backup dir {}: {err}", backup_dir.display()),
+        );
         return ExitCode::FAILURE;
     }
 
@@ -152,58 +283,69 @@ fn main() -> ExitCode {
     let lock = profile_dir.join("pnpm-lock.yaml");
 
     let rollback = || {
-        copy(&backup_dir.join("package.json"), &pkg);
-        copy(&backup_dir.join("pnpm-lock.yaml"), &lock);
+        copy(&backup_dir.join("package.json"), &pkg, &log_file);
+        copy(&backup_dir.join("pnpm-lock.yaml"), &lock, &log_file);
         let mut cmd = Command::new("pnpm");
         cmd.args(["install", "--frozen-lockfile"])
-            .current_dir(&profile_dir)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = run_status(&mut cmd);
+            .current_dir(&profile_dir);
+        let _ = run_logged(
+            &mut cmd,
+            "rollback (pnpm install --frozen-lockfile)",
+            &log_file,
+        );
     };
 
     log_to(&log_file, &format!("plugin update start (profile={profile})"));
-    copy(&pkg, &backup_dir.join("package.json"));
-    copy(&lock, &backup_dir.join("pnpm-lock.yaml"));
+    if !copy(&pkg, &backup_dir.join("package.json"), &log_file)
+        || !copy(&lock, &backup_dir.join("pnpm-lock.yaml"), &log_file)
+    {
+        log_to(
+            &log_file,
+            "failed to back up package.json or pnpm-lock.yaml; aborting",
+        );
+        return ExitCode::FAILURE;
+    }
 
-    let pnpm_update = Command::new("pnpm")
-        .arg("update")
-        .arg("--latest")
-        .current_dir(&profile_dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !pnpm_update {
+    let mut update_cmd = Command::new("pnpm");
+    update_cmd
+        .args(["update", "--latest"])
+        .current_dir(&profile_dir);
+    if !run_logged(&mut update_cmd, "pnpm update --latest", &log_file) {
         log_to(&log_file, "pnpm update failed; rolling back");
         rollback();
         return ExitCode::FAILURE;
     }
 
-    // dsh-remote は dsh 0.2.3-alpha.3 と非互換な最新版 (1.6.8) を引くため、
-    // 更新前の互換バージョンへ戻してから検証する。
-    const PINNED_PLUGINS: &[&str] = &["dsh-remote"];
+    // 非互換な最新版を引くプラグインを一時的に更新前バージョンへ戻すためのピン留めリスト。
+    // dsh-remote は v2.0.0 で DSH 0.3.0-rc.3 に対応したためピン留めを解除済み。
+    const PINNED_PLUGINS: &[&str] = &[];
     for name in PINNED_PLUGINS {
         let backup_version = version_of(&backup_dir.join("package.json"), name);
         let current_version = version_of(&pkg, name);
         if let (Some(want), Some(have)) = (backup_version, current_version) {
             if want != have {
                 let spec = format!("{name}@{want}");
-                let pinned = Command::new("pnpm")
+                let mut pin_cmd = Command::new("pnpm");
+                pin_cmd
                     .args(["add", "--save-exact", &spec])
-                    .current_dir(&profile_dir)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
+                    .current_dir(&profile_dir);
+                let pinned = run_logged(
+                    &mut pin_cmd,
+                    &format!("pnpm add --save-exact {spec}"),
+                    &log_file,
+                );
                 log_to(
                     &log_file,
                     &format!("pin {name}={want} (latest was {have}) pinned={pinned}"),
                 );
+                if !pinned {
+                    log_to(
+                        &log_file,
+                        &format!("failed to pin {name}={want}; rolling back"),
+                    );
+                    rollback();
+                    return ExitCode::FAILURE;
+                }
             }
         }
     }
@@ -216,7 +358,7 @@ fn main() -> ExitCode {
     }
 
     let verify_err = backup_dir.join("dump-config.stderr");
-    let dump_ok = {
+    let dump_status = {
         let stderr = OpenOptions::new()
             .create(true)
             .truncate(true)
@@ -233,28 +375,71 @@ fn main() -> ExitCode {
             .unwrap_or(Stdio::null());
         Command::new(&dsh_bin)
             .args(["--profile", &profile, "--dump-config"])
-            .env("DSH_HOME", home().join(".dsh"))
+            .env("DSH_HOME", home_dir.join(".dsh"))
             .stdin(Stdio::null())
             .stdout(stdout)
             .stderr(stderr)
             .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
     };
-    if !dump_ok {
-        log_to(&log_file, "dump-config failed; rolling back");
-        rollback();
-        return ExitCode::FAILURE;
+    match dump_status {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            let status_desc = format_exit_status(status);
+            let raw_stderr = fs::read_to_string(&verify_err).unwrap_or_default();
+            let snippet = bounded_tail_snippet(&raw_stderr, MAX_SNIPPET_LINES, MAX_SNIPPET_CHARS);
+            if snippet.is_empty() {
+                log_to(
+                    &log_file,
+                    &format!(
+                        "dump-config failed ({status_desc}, backup_dir={}; no stderr output); rolling back",
+                        backup_dir.display()
+                    ),
+                );
+            } else {
+                log_to(
+                    &log_file,
+                    &format!(
+                        "dump-config failed ({status_desc}, backup_dir={}); dump-config.stderr tail:\n{snippet}\nrolling back",
+                        backup_dir.display()
+                    ),
+                );
+            }
+            rollback();
+            return ExitCode::FAILURE;
+        }
+        Err(err) => {
+            log_to(
+                &log_file,
+                &format!(
+                    "dump-config failed to spawn ({dsh_bin}, backup_dir={}): {err}; rolling back",
+                    backup_dir.display()
+                ),
+            );
+            rollback();
+            return ExitCode::FAILURE;
+        }
     }
 
-    let stderr_text = fs::read_to_string(&verify_err)
-        .unwrap_or_default()
-        .to_lowercase();
-    if VERIFY_PATTERN
-        .iter()
-        .any(|pattern| stderr_text.contains(pattern))
-    {
-        log_to(&log_file, "verification failed; rolling back");
+    let raw_stderr = fs::read_to_string(&verify_err).unwrap_or_default();
+    if let Some(matched) = match_verify_pattern(&raw_stderr) {
+        let snippet = bounded_tail_snippet(&raw_stderr, MAX_SNIPPET_LINES, MAX_SNIPPET_CHARS);
+        if snippet.is_empty() {
+            log_to(
+                &log_file,
+                &format!(
+                    "verification failed (matched pattern={matched:?}, backup_dir={}); rolling back",
+                    backup_dir.display()
+                ),
+            );
+        } else {
+            log_to(
+                &log_file,
+                &format!(
+                    "verification failed (matched pattern={matched:?}, backup_dir={}); dump-config.stderr tail:\n{snippet}\nrolling back",
+                    backup_dir.display()
+                ),
+            );
+        }
         rollback();
         return ExitCode::FAILURE;
     }
@@ -266,32 +451,116 @@ fn main() -> ExitCode {
         );
     } else {
         let restart_unit = format!("dsh-plugin-update-restart-{stamp}");
-        let scheduled = Command::new("systemd-run")
-            .args([
-                "--user",
-                &format!("--on-active={restart_delay_sec}s"),
-                &format!("--unit={restart_unit}"),
-                "/usr/bin/systemctl",
-                "--user",
-                "restart",
-                &router_unit,
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
+        let mut restart_cmd = Command::new("systemd-run");
+        restart_cmd.args([
+            "--user",
+            &format!("--on-active={restart_delay_sec}s"),
+            &format!("--unit={restart_unit}"),
+            "/usr/bin/systemctl",
+            "--user",
+            "restart",
+            &router_unit,
+        ]);
+        let scheduled = run_logged(&mut restart_cmd, "systemd-run", &log_file);
         if scheduled {
             log_to(
                 &log_file,
-                &format!("update verified; restart scheduled as {restart_unit} (+{restart_delay_sec}s)"),
+                &format!(
+                    "update verified; restart scheduled as {restart_unit} (+{restart_delay_sec}s)"
+                ),
             );
         } else {
-            log_to(&log_file, "update verified but restart scheduling failed; manual restart required");
+            log_to(
+                &log_file,
+                "update verified but restart scheduling failed; manual restart required",
+            );
         }
     }
 
     log_to(&log_file, "plugin update done");
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_tail_snippet_handles_empty_and_whitespace() {
+        assert_eq!(bounded_tail_snippet("", 15, 1500), "");
+        assert_eq!(bounded_tail_snippet("   \n\r\n\t  \n", 15, 1500), "");
+        assert_eq!(bounded_tail_snippet("hello", 0, 1500), "");
+        assert_eq!(bounded_tail_snippet("hello", 15, 0), "");
+    }
+
+    #[test]
+    fn bounded_tail_snippet_keeps_last_n_lines() {
+        let input = (1..=20)
+            .map(|i| format!("line-{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let got = bounded_tail_snippet(&input, 5, 1500);
+        assert_eq!(got, "line-16\nline-17\nline-18\nline-19\nline-20");
+    }
+
+    #[test]
+    fn bounded_tail_snippet_truncates_utf8_safely_by_char_limit() {
+        let input = "あいうえおかきくけこさしすせそ";
+        let got = bounded_tail_snippet(input, 15, 8);
+        assert_eq!(got.chars().count(), 8);
+        assert_eq!(got, "...さしすせそ");
+
+        let tiny = bounded_tail_snippet(input, 15, 3);
+        assert_eq!(tiny, "すせそ");
+    }
+
+    #[test]
+    fn bounded_tail_snippet_sanitizes_ansi_and_control_chars() {
+        let input = "\x1b[31mERR_PNPM_FETCH_404\x1b[0m\r\nprogress 50%\rprogress 100%\x07\x00\n";
+        let got = bounded_tail_snippet(input, 15, 1500);
+        assert_eq!(got, "ERR_PNPM_FETCH_404\nprogress 50%\nprogress 100%");
+    }
+
+    #[test]
+    fn match_verify_pattern_matches_case_insensitively() {
+        assert_eq!(
+            match_verify_pattern("WARN Plugin foo DID NOT ACTIVATE"),
+            Some("did not activate")
+        );
+        assert_eq!(
+            match_verify_pattern("plugin bar is Incompatible with DSH 0.3"),
+            Some("incompatible with dsh")
+        );
+        assert_eq!(
+            match_verify_pattern("plugin baz Pending (waiting for peer)"),
+            Some("pending (waiting")
+        );
+        assert_eq!(
+            match_verify_pattern("ERROR: Failed to Import ./index.js"),
+            Some("failed to import")
+        );
+        assert_eq!(
+            match_verify_pattern("SyntaxError: Unexpected token '}'"),
+            Some("syntaxerror")
+        );
+        assert_eq!(
+            match_verify_pattern("all plugins loaded cleanly\nready"),
+            None
+        );
+    }
+
+    #[test]
+    fn log_to_appends_timestamped_line() {
+        let path = env::temp_dir().join(format!(
+            "dsh-plugin-update-test-{}.log",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        log_to(&path, "observability test line");
+        let content = fs::read_to_string(&path).expect("log file should be written");
+        let _ = fs::remove_file(&path);
+        assert!(content.contains("observability test line"));
+        assert!(content.starts_with('['));
+        assert!(content.contains("+09:00] observability test line"));
+    }
 }

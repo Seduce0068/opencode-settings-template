@@ -17,11 +17,18 @@ else
 fi
 
 # qoder
-qout="$(timeout 15 qodercli auth status 2>&1 || true)"
-if printf '%s' "$qout" | grep -q 'Not logged in'; then
-  row "qodercli" "PENDING" "run: qodercli  then /login"
+if command -v qodercli >/dev/null 2>&1; then
+  if qout="$(timeout 15 qodercli auth status 2>&1)"; then
+    if printf '%s' "$qout" | grep -q 'Not logged in'; then
+      row "qodercli" "PENDING" "run: qodercli  then /login"
+    else
+      row "qodercli" "ok" "authenticated"
+    fi
+  else
+    row "qodercli" "PENDING" "run: qodercli  then /login"
+  fi
 else
-  row "qodercli" "ok" "authenticated"
+  row "qodercli" "MISSING" "install qodercli"
 fi
 if dpkg -s qoder >/dev/null 2>&1 || [ -x /opt/Qoder/qoder ]; then
   row "qoder desktop" "ok" "installed"
@@ -60,11 +67,18 @@ for pair in "amd:RADEON_API_KEY" "logfare:LOGFARE_API_KEY"; do
 done
 
 # wrangler
-wout="$(timeout 20 wrangler whoami 2>&1 || true)"
-if printf '%s' "$wout" | grep -q 'not authenticated'; then
-  row "wrangler" "PENDING" "run: wrangler login"
+if command -v wrangler >/dev/null 2>&1; then
+  if wout="$(timeout 20 wrangler whoami 2>&1)"; then
+    if printf '%s' "$wout" | grep -qi 'not authenticated'; then
+      row "wrangler" "PENDING" "run: wrangler login"
+    else
+      row "wrangler" "ok" "authenticated"
+    fi
+  else
+    row "wrangler" "PENDING" "run: wrangler login"
+  fi
 else
-  row "wrangler" "ok" "authenticated"
+  row "wrangler" "MISSING" "install wrangler"
 fi
 
 # bitwarden
@@ -89,10 +103,15 @@ else
 fi
 
 # GitHub CLI account
+expected_gh_account="${EXPECTED_GH_ACCOUNT:-Seduce0068}"
 ghout="$(timeout 15 gh auth status 2>&1 || true)"
 gh_user="$(printf '%s' "$ghout" | sed -n 's/.*account \([^ ]*\).*/\1/p' | head -1)"
 if [ -n "$gh_user" ]; then
-  row "gh" "ok" "account: $gh_user"
+  if [ "$gh_user" = "$expected_gh_account" ]; then
+    row "gh" "ok" "account: $gh_user"
+  else
+    row "gh" "WARN" "account: $gh_user (expected $expected_gh_account; renamed account? run: gh auth login)"
+  fi
 else
   row "gh" "PENDING" "run: gh auth login"
 fi
@@ -113,9 +132,12 @@ else
 fi
 
 # Google Cloud
-gout="$(timeout 15 gcloud auth list --format='value(account)' 2>&1 || true)"
-if printf '%s' "$gout" | grep -q .; then
-  row "gcloud" "ok" "account present"
+if command -v gcloud >/dev/null 2>&1; then
+  if gout="$(timeout 15 gcloud auth list --format='value(account)' 2>/dev/null)" && printf '%s' "$gout" | grep -q .; then
+    row "gcloud" "ok" "account present"
+  else
+    row "gcloud" "PENDING" "run: gcloud auth login"
+  fi
 else
-  row "gcloud" "PENDING" "run: gcloud auth login"
+  row "gcloud" "MISSING" "install gcloud"
 fi

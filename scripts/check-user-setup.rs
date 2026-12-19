@@ -218,10 +218,22 @@ fn main() {
     }
 
     // GitHub CLI account
+    let expected_gh_account =
+        std::env::var("EXPECTED_GH_ACCOUNT").unwrap_or_else(|_| "Seduce0068".to_string());
     let ghout = run_timeout(15, "gh", &["auth", "status"]);
     let gh_user = gh_account(&ghout.output);
     if !gh_user.is_empty() {
-        row("gh", "ok", &format!("account: {gh_user}"));
+        if gh_user == expected_gh_account {
+            row("gh", "ok", &format!("account: {gh_user}"));
+        } else {
+            row(
+                "gh",
+                "WARN",
+                &format!(
+                    "account: {gh_user} (expected {expected_gh_account}; renamed account? run: gh auth login)"
+                ),
+            );
+        }
     } else {
         row("gh", "PENDING", "run: gh auth login");
     }

@@ -2,20 +2,50 @@
 #![forbid(unsafe_code)]
 
 use std::env;
-use std::fs;
-use std::io::Write;
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Write};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn create_unique_report_file(dir: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+
+    for attempt in 0u32..64 {
+        let path = dir.join(format!("rag-maintain-{pid}-{nanos}-{attempt}.json"));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        match opts.open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+
+    Err(std::io::Error::new(
+        ErrorKind::AlreadyExists,
+        "could not allocate unique report file",
+    ))
+}
 
 fn home() -> PathBuf {
     PathBuf::from(env::var("HOME").unwrap_or_default())
-}
-
-fn env_or(key: &str, default: &str) -> String {
-    match env::var(key) {
-        Ok(v) if !v.is_empty() => v,
-        _ => default.to_string(),
-    }
 }
 
 fn date_is() -> String {
@@ -66,8 +96,7 @@ fn main() -> ExitCode {
         }
     }
 
-    let api_key_present = has_key
-        || extra.iter().any(|(k, _)| k == "OPENCODE_API_KEY");
+    let api_key_present = has_key || extra.iter().any(|(k, _)| k == "OPENCODE_API_KEY");
     if api_key_present {
         let cloud_defaults = [
             ("RAG_CLOUD_ENABLED", "1"),
@@ -85,8 +114,6 @@ fn main() -> ExitCode {
                 extra.push((k.to_string(), d.to_string()));
             }
         }
-        // Use env_or for any present-but-empty? already handled defaults above.
-        let _ = env_or;
     }
 
     // Ensure log parent exists.
@@ -94,7 +121,7 @@ fn main() -> ExitCode {
         let _ = fs::create_dir_all(parent);
     }
 
-    let mut log_file = match fs::OpenOptions::new().create(true).append(true).open(&log) {
+    let mut log_file = match OpenOptions::new().create(true).append(true).open(&log) {
         Ok(f) => f,
         Err(err) => {
             eprintln!("rag-maintain: cannot open log {}: {err}", log.display());
@@ -120,9 +147,23 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
 
-    // Create temp report file.
-    let report = std::env::temp_dir().join(format!("rag-maintain-{}.json", std::process::id()));
-    let _ = fs::remove_file(&report);
+    // Create unique 0600 temp report file without following symlinks or colliding.
+    let (report, report_file) = match create_unique_report_file(&std::env::temp_dir()) {
+        Ok(pair) => pair,
+        Err(err) => {
+            write_log(&format!("cannot create report: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let report_guard = TempFileGuard(report.clone());
+
+    let report_file2 = match report_file.try_clone() {
+        Ok(f) => f,
+        Err(err) => {
+            write_log(&format!("cannot clone report handle: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
 
     // Run doctor.
     let mut doc_cmd = Command::new(&ragcore);
@@ -131,14 +172,6 @@ fn main() -> ExitCode {
         doc_cmd.env(k, v);
     }
     // Redirect stdout+stderr to report file.
-    let report_file = match fs::File::create(&report) {
-        Ok(f) => f,
-        Err(err) => {
-            write_log(&format!("cannot create report: {err}"));
-            return ExitCode::FAILURE;
-        }
-    };
-    let report_file2 = report_file.try_clone().unwrap();
     doc_cmd.stdout(Stdio::from(report_file));
     doc_cmd.stderr(Stdio::from(report_file2));
     let _ = doc_cmd.status(); // ignore exit code
@@ -157,14 +190,19 @@ fn main() -> ExitCode {
                 write_log(line);
             }
         }
-        let _ = fs::remove_file(&report);
         return ExitCode::from(1);
     }
 
     // status_of helper via jq.
     let status_of = |name: &str, report: &Path| -> String {
         let out = Command::new("jq")
-            .args(["-r", "--arg", "n", name, ".checks[] | select(.name == $n) | .status"])
+            .args([
+                "-r",
+                "--arg",
+                "n",
+                name,
+                ".checks[] | select(.name == $n) | .status",
+            ])
             .arg(report)
             .output()
             .ok();
@@ -183,11 +221,15 @@ fn main() -> ExitCode {
 
     let qdrant = status_of("qdrant", &report);
     let embedding = status_of("embedding", &report);
-    let _ = fs::remove_file(&report);
+    drop(report_guard);
 
     if qdrant != "ok" || embedding != "ok" {
         let q = if qdrant.is_empty() { "unknown" } else { &qdrant };
-        let e = if embedding.is_empty() { "unknown" } else { &embedding };
+        let e = if embedding.is_empty() {
+            "unknown"
+        } else {
+            &embedding
+        };
         write_log(&format!("skip: qdrant={} embedding={}", q, e));
         return ExitCode::SUCCESS;
     }
@@ -201,5 +243,48 @@ fn main() -> ExitCode {
     let ing_status = ing_cmd.status();
     let rc = ing_status.map(|s| s.code().unwrap_or(1)).unwrap_or(1);
     write_log(&format!("[{}] ingest exit={}", date_is(), rc));
-    std::process::exit(rc);
+    ExitCode::from(u8::try_from(rc).unwrap_or(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn create_unique_report_file_sets_0600_and_avoids_collisions() {
+        let dir = env::temp_dir().join(format!(
+            "rag-maintain-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let (p1, f1) = create_unique_report_file(&dir).unwrap();
+        let (p2, f2) = create_unique_report_file(&dir).unwrap();
+        assert_ne!(p1, p2);
+        drop(f1);
+        drop(f2);
+
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(&p1).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        {
+            let _g1 = TempFileGuard(p1.clone());
+            let _g2 = TempFileGuard(p2.clone());
+            assert!(p1.exists());
+            assert!(p2.exists());
+        }
+        assert!(!p1.exists());
+        assert!(!p2.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -26,8 +26,8 @@ impl Config {
     /// 形式は最小限: `[[backend]]` の繰り返し。
     pub fn load() -> Result<Config, String> {
         let path = home_dir()?.join(".config/mcp-relay/backends.toml");
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut backends = Vec::new();
         let mut current: Option<Spec> = None;
         for raw in text.lines() {
@@ -46,7 +46,9 @@ impl Config {
                 });
                 continue;
             }
-            let Some(spec) = current.as_mut() else { continue };
+            let Some(spec) = current.as_mut() else {
+                continue;
+            };
             if let Some(v) = strip_value(line, "prefix") {
                 spec.prefix = unquote(v);
             } else if let Some(v) = strip_value(line, "command") {
@@ -96,6 +98,7 @@ pub struct Backend {
     stdout: Mutex<BufReader<ChildStdout>>,
     _child: Mutex<Child>,
     pub tools: Vec<String>,
+    pub tool_defs: Vec<Value>,
 }
 
 impl Backend {
@@ -120,6 +123,7 @@ impl Backend {
             stdout: Mutex::new(BufReader::new(stdout)),
             _child: Mutex::new(child),
             tools: Vec::new(),
+            tool_defs: Vec::new(),
         };
 
         // initialize → initialized → tools/list
@@ -128,9 +132,10 @@ impl Backend {
             "initialize",
             r#"{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"mcp-relay","version":"0.1.0"}}"#,
         ));
-        let _ = backend.send(&serde_free_request(2, "notifications/initialized", "{}"));
+        let _ = backend.send_notification("notifications/initialized", "{}");
         if let Ok(resp) = backend.send(&serde_free_request(3, "tools/list", "{}")) {
             backend.tools = extract_tool_names(&resp);
+            backend.tool_defs = extract_tool_defs(&resp);
         }
 
         Ok(backend)
@@ -142,6 +147,13 @@ impl Backend {
             .iter()
             .map(|t| format!("{}__{}", self.prefix, t))
             .collect()
+    }
+
+    /// 名前（接尾辞）で下流ツール定義を引く。無ければ None。
+    pub fn tool_def(&self, suffix: &str) -> Option<&Value> {
+        self.tool_defs
+            .iter()
+            .find(|def| matches!(def.get("name"), Some(Value::String(name)) if name == suffix))
     }
 
     /// 接尾辞が許可リストを通るか。
@@ -186,12 +198,25 @@ impl Backend {
             }
         }
     }
+
+    /// 通知は id を付けず、応答も読まない（MCPの通知は応答対象外）。
+    pub fn send_notification(&mut self, method: &str, params: &str) -> Result<(), String> {
+        let line = notification_line(method, params);
+        let mut stdin = self.stdin.lock().map_err(|_| "stdin poisoned")?;
+        stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| stdin.write_all(b"\n"))
+            .and_then(|_| stdin.flush())
+            .map_err(|e| format!("write: {e}"))
+    }
+}
+
+fn notification_line(method: &str, params: &str) -> String {
+    format!(r#"{{"jsonrpc":"2.0","method":"{method}","params":{params}}}"#)
 }
 
 fn serde_free_request(id: i64, method: &str, params: &str) -> String {
-    format!(
-        r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{params}}}"#
-    )
+    format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{params}}}"#)
 }
 
 /// 既存の id を内部 id に差し替える。id が無ければ付ける。
@@ -206,6 +231,24 @@ fn inject_id(request: &str, id: i64) -> String {
         return Value::Object(entries).to_json_string();
     }
     trimmed.to_string()
+}
+
+fn extract_tool_defs(response: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    let Some(result) = response.get("result") else {
+        return out;
+    };
+    let Some(tools) = result.get("tools") else {
+        return out;
+    };
+    if let Value::Array(items) = tools {
+        for item in items {
+            if matches!(item.get("name"), Some(Value::String(_))) {
+                out.push(item.clone());
+            }
+        }
+    }
+    out
 }
 
 fn extract_tool_names(response: &Value) -> Vec<String> {
@@ -224,4 +267,31 @@ fn extract_tool_names(response: &Value) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn extract_tool_defs_keeps_full_objects() {
+        let resp = crate::json::parse(
+            r#"{"result":{"tools":[{"name":"echo","description":"d","inputSchema":{"type":"object","properties":{"x":{"type":"string"}}}}]}}"#,
+        )
+        .unwrap();
+        let defs = super::extract_tool_defs(&resp);
+        assert_eq!(defs.len(), 1);
+        assert_eq!(
+            defs[0].get("description"),
+            Some(&crate::json::Value::String("d".to_string()))
+        );
+    }
+
+    #[test]
+    fn notification_line_has_no_id() {
+        let line = super::notification_line("notifications/initialized", "{}");
+        assert_eq!(
+            line,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"#
+        );
+        assert!(!line.contains("\"id\""));
+    }
 }

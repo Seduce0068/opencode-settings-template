@@ -24,6 +24,7 @@ import os
 import re
 import sqlite3
 import sys
+import urllib.parse
 from pathlib import Path
 
 DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
@@ -72,6 +73,8 @@ def snippet(text: str, url: str, width: int = 180) -> str:
 
 
 def is_document(url: str) -> bool:
+    if X_RE.match(url):
+        return False
     host = re.sub(r"^https?://", "", url).split("/", 1)[0].split(":", 1)[0].lower()
     if host in SKIP_HOSTS:
         return False
@@ -80,6 +83,13 @@ def is_document(url: str) -> bool:
     if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", host):
         return False
     return True
+
+
+def write_private_text(path: Path, content: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(content)
+    os.chmod(path, 0o600)
 
 
 def main() -> int:
@@ -96,11 +106,14 @@ def main() -> int:
         print(f"session-links-export: database not found: {args.db}", file=sys.stderr)
         return 2
 
-    connection = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
+    db_uri = f"file:{urllib.parse.quote(str(args.db.resolve()), safe='/')}?mode=ro"
+    connection = sqlite3.connect(db_uri, uri=True)
     x_links: dict[tuple[str, str], dict] = {}
     documents: dict[str, dict] = {}
 
     def add_x(url: str, ts: int, source: str, text: str) -> None:
+        if not X_RE.match(url):
+            return
         match = POST_RE.search(url)
         if not match:
             return
@@ -124,7 +137,7 @@ def main() -> int:
         record["last"] = max(record["last"], ts)
         record["count"] += 1
         record["sources"][source] += 1
-        author = re.search(r"x\.com/([^/]+)/", url)
+        author = re.search(r"(?:x|twitter)\.com/([^/]+)/", url, re.IGNORECASE)
         if author and author.group(1) not in {"i", "intent", "hashtag", "search"}:
             record["author"] = author.group(1)
         if not record["snippet"]:
@@ -211,12 +224,13 @@ def main() -> int:
 
     out = args.out / dt.date.today().isoformat()
     out.mkdir(parents=True, exist_ok=True)
+    os.chmod(out, 0o700)
 
     def write_tsv(path: Path, rows: list[dict], fields: list[str]) -> None:
-        with path.open("w", encoding="utf-8") as handle:
-            handle.write("\t".join(fields) + "\n")
-            for row in rows:
-                handle.write("\t".join(str(row[field]).replace("\t", " ") for field in fields) + "\n")
+        lines = ["\t".join(fields)]
+        for row in rows:
+            lines.append("\t".join(re.sub(r"[\t\r\n]+", " ", str(row[field])) for field in fields))
+        write_private_text(path, "\n".join(lines) + "\n")
 
     write_tsv(out / "x-links.tsv", x_rows, ["first", "last", "author", "kind", "id", "url", "count", "sources", "snippet"])
     write_tsv(out / "documents.tsv", doc_rows, ["first", "last", "host", "url", "count", "sources"])
@@ -227,7 +241,7 @@ def main() -> int:
         "documents": len(doc_rows),
         "user_pasted_x": sum(1 for row in x_rows if "user" in row["sources"].split(",")),
     }
-    (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_private_text(out / "summary.json", json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(summary, ensure_ascii=False))
     return 0
 

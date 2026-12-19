@@ -6,6 +6,11 @@ set -uo pipefail
 rag_dir="${RAG_DIR:-$HOME/document/deepseek-harness/default-workspace/rag_poc}"
 log="${RAG_LOG:-$HOME/.local/share/rag-maintain.log}"
 ragcore="${RAGCORE_BIN:-$HOME/.local/bin/ragcore}"
+report=""
+cleanup() {
+	[ -n "${report:-}" ] && rm -f "$report"
+}
+trap cleanup EXIT
 
 # Prefer the OpenCode Go embedding endpoint (OpenAI-compatible) when the
 # console token is available; fall back to a local llama-server otherwise.
@@ -38,13 +43,13 @@ mkdir -p "$(dirname "$log")"
 	if ! jq -e . "$report" >/dev/null 2>&1; then
 		printf 'doctor produced no JSON:\n'
 		cat "$report"
-		rm -f "$report"
 		exit 1
 	fi
 	status_of() { jq -r --arg n "$1" '.checks[] | select(.name == $n) | .status' "$report" 2>/dev/null | head -1; }
 	qdrant="$(status_of qdrant)"
 	embedding="$(status_of embedding)"
 	rm -f "$report"
+	report=""
 	if [ "$qdrant" != "ok" ] || [ "$embedding" != "ok" ]; then
 		printf 'skip: qdrant=%s embedding=%s\n' "${qdrant:-unknown}" "${embedding:-unknown}"
 		exit 0

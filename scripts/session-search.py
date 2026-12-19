@@ -12,6 +12,7 @@ import os
 import sqlite3
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 SOURCE = Path(os.environ.get(
@@ -35,7 +36,8 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 
 def connect_source() -> sqlite3.Connection:
-    uri = f"file:{SOURCE}?mode=ro"
+    encoded = urllib.parse.quote(str(SOURCE.expanduser().resolve()), safe="/:")
+    uri = f"file:{encoded}?mode=ro"
     con = sqlite3.connect(uri, uri=True)
     con.row_factory = sqlite3.Row
     return con
@@ -53,6 +55,8 @@ def text_of(data: str) -> str | None:
     try:
         obj = json.loads(data)
     except Exception:
+        return None
+    if not isinstance(obj, dict):
         return None
     if isinstance(obj.get("text"), str):
         return obj["text"]
@@ -99,20 +103,29 @@ def rebuild(idx: sqlite3.Connection) -> int:
     return rows
 
 
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def search(idx: sqlite3.Connection, query: str, limit: int) -> list[sqlite3.Row]:
     # Trigram needs >= 3 characters; fall back to LIKE for shorter queries.
     if len(query.strip()) < 3:
+        pattern = f"%{_escape_like(query)}%"
         return idx.execute(
             "SELECT session_id, role, time_created, text FROM docs "
-            "WHERE text LIKE ? ORDER BY time_created DESC LIMIT ?",
-            (f"%{query}%", limit),
+            "WHERE text LIKE ? ESCAPE '\\' ORDER BY time_created DESC LIMIT ?",
+            (pattern, limit),
         ).fetchall()
-    return idx.execute(
+    sql = (
         "SELECT session_id, role, time_created, "
         "snippet(docs, 0, '[', ']', '…', 24) AS text "
-        "FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?",
-        (query, limit),
-    ).fetchall()
+        "FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?"
+    )
+    try:
+        return idx.execute(sql, (query, limit)).fetchall()
+    except sqlite3.OperationalError:
+        quoted = '"' + query.replace('"', '""') + '"'
+        return idx.execute(sql, (quoted, limit)).fetchall()
 
 
 def main() -> int:
@@ -159,7 +172,7 @@ def main() -> int:
             "session_id": r["session_id"],
             "title": titles.get(r["session_id"], ""),
             "role": r["role"],
-            "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(r["time_created"] / 1000)),
+            "time": time.strftime("%Y-%m-%d %H:%M", time.localtime((r["time_created"] or 0) / 1000)),
             "snippet": r["text"],
         }
         out.append(item)

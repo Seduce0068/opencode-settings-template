@@ -19,16 +19,9 @@
 "use strict";
 
 const fs = require("node:fs");
-const { resolveModule, spawnNode } = require("./mcp-paths.cjs");
+const { TERMUX_CHROMIUM, hasFlag, resolveModule, spawnNode } = require("./mcp-paths.cjs");
 
 const ENTRY = "chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js";
-const TERMUX_CHROMIUM = "/data/data/com.termux/files/usr/lib/chromium/chrome";
-
-function hasFlag(args, ...names) {
-  return args.some((arg) =>
-    names.some((name) => arg === name || arg.startsWith(`${name}=`)),
-  );
-}
 
 const entry = resolveModule(ENTRY);
 if (!entry) {
