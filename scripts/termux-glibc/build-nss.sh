@@ -14,6 +14,12 @@ make all USE_64=1 WARNING_CFLAGS="-Wno-error" \
   NSPR_INCLUDE_DIR="$PREFIX/include/nspr" \
   NSPR_LIB_DIR="$PREFIX/lib"
 
-DIST=$(ls -d "$SRC/../dist"/Linux*_aarch64_cc_glibc_PTH_64_DBG.OBJ | head -1)
+shopt -s nullglob
+dists=("$SRC/../dist"/Linux*_aarch64_cc_glibc_PTH_64_DBG.OBJ)
+if [ ${#dists[@]} -eq 0 ]; then
+  echo "error: NSS dist directory not found under $SRC/../dist" >&2
+  exit 1
+fi
+DIST="${dists[0]}"
 # dist 配下の .so はビルドツリーへのシンボリックリンクなので -L で実体をコピーする。
 cp -aL "$DIST/lib/"*.so "$PREFIX/lib/"
