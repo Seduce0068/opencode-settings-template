@@ -4,6 +4,7 @@
 # Output: TSV with repo path, markdownlint, markdownlint-cli2, .githooks,
 # core.hooksPath, CI workflow count, AGENTS.md, and the pre-commit hook state.
 set -euo pipefail
+: "${HOME:?repo-gate-audit: HOME is not set}"
 
 roots=("$@")
 if [ ${#roots[@]} -eq 0 ]; then

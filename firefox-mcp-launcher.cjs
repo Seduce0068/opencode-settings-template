@@ -70,6 +70,7 @@ if (
   const home = process.env.HOME || os.homedir();
   const profileDir = path.join(home, ".local", "share", "firefox-mcp-profile");
   fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(profileDir, 0o700);
   args.push("--profile-path", profileDir);
 }
 

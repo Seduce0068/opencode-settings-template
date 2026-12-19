@@ -113,7 +113,8 @@ def score_file(path: Path, key: str, model: str, limit: int, timeout: float, cac
             pass
     result = request(key, model, state, timeout)
     if cache:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        CACHE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(CACHE_DIR, 0o700)
         fd, tmp_name = tempfile.mkstemp(prefix=f".{key_hash}.", suffix=".tmp", dir=CACHE_DIR)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:

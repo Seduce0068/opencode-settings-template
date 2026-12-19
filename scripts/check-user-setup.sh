@@ -2,6 +2,7 @@
 # Report which user-side login / install steps are still pending.
 # Never prints secrets.
 set -uo pipefail
+: "${HOME:?check-user-setup: HOME is not set}"
 
 row() { printf '%-22s %-10s %s\n' "$1" "$2" "$3"; }
 echo "item                   state      detail"
@@ -105,7 +106,7 @@ fi
 # GitHub CLI account
 expected_gh_account="${EXPECTED_GH_ACCOUNT:-Seduce0068}"
 ghout="$(timeout 15 gh auth status 2>&1 || true)"
-gh_user="$(printf '%s' "$ghout" | sed -n 's/.*account \([^ ]*\).*/\1/p' | head -1)"
+gh_user="$(printf '%s\n' "$ghout" | awk 'match($0, /account [^ ]+/) && user == "" { user = substr($0, RSTART + 8, RLENGTH - 8) } END { print user }')"
 if [ -n "$gh_user" ]; then
   if [ "$gh_user" = "$expected_gh_account" ]; then
     row "gh" "ok" "account: $gh_user"
