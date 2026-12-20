@@ -15,7 +15,11 @@ trap cleanup EXIT
 # Prefer the OpenCode Go embedding endpoint (OpenAI-compatible) when the
 # console token is available; fall back to a local llama-server otherwise.
 if [ -z "${OPENCODE_API_KEY:-}" ] && [ -r "$HOME/.dsh/.env" ]; then
-	token="$(grep -m1 '^OPENCODE_CONSOLE_TOKEN=' "$HOME/.dsh/.env" | cut -d= -f2-)"
+	token="$(grep -m1 '^OPENCODE_CONSOLE_TOKEN=' "$HOME/.dsh/.env" | cut -d= -f2- | tr -d '\r')"
+	case "$token" in
+		\"*\") token="${token#\"}"; token="${token%\"}" ;;
+		\'*\') token="${token#\'}"; token="${token%\'}" ;;
+	esac
 	[ -n "$token" ] && export OPENCODE_API_KEY="$token"
 	unset token
 fi

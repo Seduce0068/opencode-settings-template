@@ -44,7 +44,11 @@ def connect_source() -> sqlite3.Connection:
 
 
 def connect_index() -> sqlite3.Connection:
-    INDEX.parent.mkdir(parents=True, exist_ok=True)
+    INDEX.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not INDEX.exists():
+        fd = os.open(INDEX, os.O_RDWR | os.O_CREAT, 0o600)
+        os.close(fd)
+    os.chmod(INDEX, 0o600)
     con = sqlite3.connect(INDEX)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)

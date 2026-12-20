@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.cargo/bin/rust-script $HOME/.config/opencode/scripts/dsh-policy-hook.rs",
+            "command": "\"$HOME/.cargo/bin/rust-script\" \"$HOME/.config/opencode/scripts/dsh-policy-hook.rs\"",
             "timeout": 20
           }
         ]
