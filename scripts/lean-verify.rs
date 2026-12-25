@@ -4,6 +4,7 @@
 //! Rebuilds the prover and re-checks that no `sorryAx` / custom axioms slipped in.
 
 use std::env;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
@@ -70,11 +71,16 @@ fn run_logged(program: &Path, args: &[&str], log: &File) -> i32 {
     }
 }
 
+fn resolve_repo(env_value: Option<OsString>, home: &Path) -> PathBuf {
+    env_value
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join("work/repos/policy-guard"))
+}
+
 fn main() -> ExitCode {
     let home = home();
-    let repo = env::var_os("POLICY_GUARD_REPO")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join("document/deepseek-harness/default-workspace/policy-guard"));
+    let repo = resolve_repo(env::var_os("POLICY_GUARD_REPO"), &home);
     let log = env::var_os("LEAN_VERIFY_LOG")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".local/share/lean-verify.log"));
@@ -112,4 +118,31 @@ fn main() -> ExitCode {
     let _ = writeln!(handle, "[{}] exit={rc}", now_iso());
     let _ = handle.flush();
     ExitCode::from((rc.rem_euclid(256)) as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_repo_uses_default_when_unset_or_empty() {
+        let home = Path::new("/home/tester");
+        assert_eq!(
+            resolve_repo(None, home),
+            PathBuf::from("/home/tester/work/repos/policy-guard")
+        );
+        assert_eq!(
+            resolve_repo(Some(OsString::from("")), home),
+            PathBuf::from("/home/tester/work/repos/policy-guard")
+        );
+    }
+
+    #[test]
+    fn resolve_repo_respects_env_override() {
+        let home = Path::new("/home/tester");
+        assert_eq!(
+            resolve_repo(Some(OsString::from("/custom/policy-guard")), home),
+            PathBuf::from("/custom/policy-guard")
+        );
+    }
 }
