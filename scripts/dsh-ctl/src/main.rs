@@ -51,7 +51,14 @@ fn restart() -> bool {
 
 fn stop() -> bool {
     let ok = systemctl(&["stop", UNIT]);
-    notify("DSH", if ok { "停止しました" } else { "停止に失敗しました" });
+    notify(
+        "DSH",
+        if ok {
+            "停止しました"
+        } else {
+            "停止に失敗しました"
+        },
+    );
     ok
 }
 
@@ -61,7 +68,14 @@ fn start() -> bool {
         notify("DSH", "起動しました");
         true
     } else {
-        notify("DSH", if ok { "起動したが HTTP が応答しません" } else { "起動に失敗しました" });
+        notify(
+            "DSH",
+            if ok {
+                "起動したが HTTP が応答しません"
+            } else {
+                "起動に失敗しました"
+            },
+        );
         false
     }
 }
