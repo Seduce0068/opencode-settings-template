@@ -2,7 +2,7 @@
 # Lean 4 formal verification for policy-guard (run from a systemd timer).
 # Rebuilds the prover and re-checks that no `sorryAx` / custom axioms slipped in.
 set -uo pipefail
-repo="${POLICY_GUARD_REPO:-$HOME/document/deepseek-harness/default-workspace/policy-guard}"
+repo="${POLICY_GUARD_REPO:-$HOME/work/repos/policy-guard}"
 log="${LEAN_VERIFY_LOG:-$HOME/.local/share/lean-verify.log}"
 lake="$HOME/.elan/bin/lake"
 

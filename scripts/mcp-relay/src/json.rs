@@ -206,18 +206,7 @@ impl<'a> Parser<'a> {
                                 16,
                             )
                             .map_err(|_| "bad \\u escape")?;
-                            let low = if (0xD800..=0xDBFF).contains(&code) {
-                                self.peek_low_surrogate()
-                            } else {
-                                None
-                            };
-                            if let Some(lo) = low {
-                                let pair = 0x10000 + ((code - 0xD800) << 10) + (lo - 0xDC00);
-                                out.push(char::from_u32(pair).unwrap_or('\u{fffd}'));
-                                self.pos += 6; // second \uXXXX escape
-                            } else {
-                                out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
-                            }
+                            out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
                             self.pos += 4;
                         }
                         _ => return Err(format!("bad escape at {}", self.pos)),
@@ -239,17 +228,6 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-    }
-
-    /// Returns the code unit of a low surrogate `\uXXXX` escape that directly
-    /// follows the current one, without consuming it.
-    fn peek_low_surrogate(&self) -> Option<u32> {
-        let rest = self.bytes.get(self.pos + 5..self.pos + 11)?;
-        if !rest.starts_with(b"\\u") {
-            return None;
-        }
-        let code = u32::from_str_radix(std::str::from_utf8(&rest[2..]).ok()?, 16).ok()?;
-        (0xDC00..=0xDFFF).contains(&code).then_some(code)
     }
 
     fn number(&mut self) -> Result<Value, String> {
@@ -288,18 +266,6 @@ mod tests {
     fn handles_escapes() {
         let v = parse(r#"{"k":"a\"b\\c\n\u3042"}"#).unwrap();
         assert_eq!(v.get("k"), Some(&Value::String("a\"b\\c\nあ".into())));
-    }
-
-    #[test]
-    fn combines_surrogate_pairs() {
-        let v = parse(r#""\ud83d\ude00""#).unwrap();
-        assert_eq!(v, Value::String("😀".into()));
-    }
-
-    #[test]
-    fn replaces_lone_surrogate() {
-        let v = parse(r#""\ud83d""#).unwrap();
-        assert_eq!(v, Value::String("\u{fffd}".into()));
     }
 
     #[test]

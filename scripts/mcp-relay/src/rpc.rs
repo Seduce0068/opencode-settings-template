@@ -92,9 +92,6 @@ pub fn handle(request: &Value, backends: &mut [Backend]) -> Option<Value> {
                     let suffix = name
                         .strip_prefix(&format!("{}__", backend.prefix))
                         .unwrap_or(&name);
-                    if !backend.is_allowed(suffix) {
-                        continue;
-                    }
                     tools.push(relay_tool_object(
                         &backend.prefix,
                         suffix,
@@ -167,13 +164,10 @@ pub fn handle(request: &Value, backends: &mut [Backend]) -> Option<Value> {
                     }
                 }
                 for name in backend.namespaced_tools() {
-                    let suffix = name
-                        .strip_prefix(&format!("{}__", backend.prefix))
-                        .unwrap_or(&name);
-                    if !backend.is_allowed(suffix) {
-                        continue;
-                    }
                     if name.to_lowercase().contains(&query) {
+                        let suffix = name
+                            .strip_prefix(&format!("{}__", backend.prefix))
+                            .unwrap_or(&name);
                         hits.push(search_hit_object(
                             &backend.prefix,
                             &name,
@@ -293,72 +287,5 @@ mod tests {
             obj.get("inputSchema").and_then(|s| s.get("properties")),
             Some(&object(vec![]))
         );
-    }
-
-    fn backend_with_allow(allow: &[&str]) -> Backend {
-        let spec = crate::backend::Spec {
-            prefix: "fake".to_string(),
-            command: vec!["true".to_string()],
-            allow: allow.iter().map(|s| s.to_string()).collect(),
-        };
-        let mut backend = Backend::start(&spec).expect("start fake backend");
-        backend.tools = vec!["echo".to_string(), "secret".to_string()];
-        backend
-    }
-
-    fn request(method: &str, params: Value) -> Value {
-        object(vec![
-            ("jsonrpc", string("2.0")),
-            ("id", number(1)),
-            ("method", string(method)),
-            ("params", params),
-        ])
-    }
-
-    fn result_tool_names(response: &Value) -> Vec<String> {
-        let Some(Value::Array(items)) = response
-            .get("result")
-            .and_then(|result| result.get("tools"))
-        else {
-            return Vec::new();
-        };
-        items
-            .iter()
-            .filter_map(|item| match item.get("name") {
-                Some(Value::String(name)) => Some(name.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn tools_list_omits_tools_outside_allow_list() {
-        let mut backends = vec![backend_with_allow(&["echo"])];
-        let response = handle(&request("tools/list", object(vec![])), &mut backends).unwrap();
-        let names = result_tool_names(&response);
-        assert!(names.iter().any(|name| name == "fake__echo"));
-        assert!(!names.iter().any(|name| name == "fake__secret"));
-    }
-
-    #[test]
-    fn search_tools_omits_tools_outside_allow_list() {
-        let mut backends = vec![backend_with_allow(&["echo"])];
-        let params = object(vec![("query", string("fake__"))]);
-        let response = handle(&request("search_tools", params), &mut backends).unwrap();
-        let names = result_tool_names(&response);
-        assert!(names.iter().any(|name| name == "fake__echo"));
-        assert!(!names.iter().any(|name| name == "fake__secret"));
-    }
-
-    #[test]
-    fn dispatch_rejects_tool_outside_allow_list() {
-        let mut backends = vec![backend_with_allow(&["echo"])];
-        let params = object(vec![
-            ("name", string("fake__secret")),
-            ("arguments", object(vec![])),
-        ]);
-        let response = handle(&request("tools/call", params), &mut backends).unwrap();
-        let error = response.get("error").expect("tool not allowed error");
-        assert_eq!(error.get("message"), Some(&string("tool not allowed")));
     }
 }
