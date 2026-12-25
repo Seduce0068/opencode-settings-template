@@ -3,6 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
+#[path = "secret_patterns.rs"]
+mod secret_patterns;
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let cmd = args.get(1).map(String::as_str).unwrap_or("");
@@ -41,42 +44,6 @@ fn git_ls_files(pattern: Option<&str>) -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn has_run_after(bytes: &[u8], start: usize, min_len: usize, pred: fn(u8) -> bool) -> bool {
-    let mut i = start;
-    let mut count = 0usize;
-    while i < bytes.len() && pred(bytes[i]) {
-        count += 1;
-        if count >= min_len {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn has_exact_run_after(bytes: &[u8], start: usize, len: usize, pred: fn(u8) -> bool) -> bool {
-    if start + len > bytes.len() {
-        return false;
-    }
-    bytes[start..start + len].iter().all(|&b| pred(b))
-}
-
-fn is_alnum(b: u8) -> bool {
-    b.is_ascii_alphanumeric()
-}
-
-fn is_alnum_underscore(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-fn is_alnum_underscore_dash(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
-}
-
-fn is_upper_alnum(b: u8) -> bool {
-    b.is_ascii_uppercase() || b.is_ascii_digit()
-}
-
 fn is_private_key_header(bytes: &[u8], start: usize) -> bool {
     let prefix = b"-----BEGIN ";
     let suffix = b"PRIVATE KEY-----";
@@ -93,26 +60,61 @@ fn is_private_key_header(bytes: &[u8], start: usize) -> bool {
     bytes[i..].starts_with(suffix)
 }
 
+/// Environment variable suffixes that carry provider credentials.
+const ENV_SECRET_SUFFIXES: &[&str] = &[
+    "_API_KEY",
+    "_TOKEN",
+    "_SECRET",
+    "_ACCESS_KEY",
+    "_PRIVATE_KEY",
+];
+
+fn has_env_secret_assignment(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for (eq, _) in bytes.iter().enumerate().filter(|(_, &b)| b == b'=') {
+        let mut start = eq;
+        while start > 0
+            && (bytes[start - 1].is_ascii_uppercase()
+                || bytes[start - 1].is_ascii_digit()
+                || bytes[start - 1] == b'_')
+        {
+            start -= 1;
+        }
+        if start == eq || !bytes[start].is_ascii_uppercase() {
+            continue;
+        }
+        let boundary_ok = start == 0
+            || bytes[start - 1].is_ascii_whitespace()
+            || matches!(
+                bytes[start - 1],
+                b'"' | b'\'' | b'`' | b'(' | b'[' | b'{' | b',' | b';'
+            );
+        if !boundary_ok {
+            continue;
+        }
+        let name = &text[start..eq];
+        if !ENV_SECRET_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+        {
+            continue;
+        }
+        let raw = text[eq + 1..].split_whitespace().next().unwrap_or("");
+        let val = raw.trim_matches(|c| c == '"' || c == '\'' || c == ')' || c == ',' || c == ';');
+        if !secret_patterns::is_placeholder_secret_val(val) {
+            return true;
+        }
+    }
+    false
+}
+
 fn contains_secret_pattern(text: &str) -> bool {
-    let b = text.as_bytes();
-    for i in 0..b.len() {
-        let rest = &b[i..];
-        if rest.starts_with(b"github_pat_") && has_run_after(b, i + 11, 30, is_alnum_underscore) {
-            return true;
-        }
-        if rest.starts_with(b"ghp_") && has_run_after(b, i + 4, 30, is_alnum) {
-            return true;
-        }
-        if rest.starts_with(b"sk-") && has_run_after(b, i + 3, 30, is_alnum_underscore_dash) {
-            return true;
-        }
-        if rest.starts_with(b"AKIA") && has_exact_run_after(b, i + 4, 16, is_upper_alnum) {
-            return true;
-        }
-        if rest.starts_with(b"nvapi-") && has_run_after(b, i + 6, 20, is_alnum_underscore_dash) {
-            return true;
-        }
-        if rest.starts_with(b"-----BEGIN ") && is_private_key_header(b, i) {
+    if secret_patterns::scan_token_patterns(text).is_some() || has_env_secret_assignment(text) {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len() {
+        if bytes[i..].starts_with(b"-----BEGIN ") && is_private_key_header(bytes, i) {
             return true;
         }
     }
@@ -371,4 +373,136 @@ fn cmd_validate_md() -> Result<(), String> {
     }
     println!("agents/commands: OK ({} files)", targets.len());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn token(prefix_a: &str, prefix_b: &str, body: &str) -> String {
+        format!("{prefix_a}{prefix_b}{body}")
+    }
+
+    fn assignment(name_a: &str, name_b: &str, value: &str) -> String {
+        format!("{name_a}{name_b}={value}")
+    }
+
+    #[test]
+    fn detects_every_shared_token_format() {
+        let cases = [
+            token("AI", "za", &"A".repeat(35)),
+            token("gh", "o_", &"a".repeat(36)),
+            token("gh", "u_", &"a".repeat(36)),
+            token("gh", "s_", &"a".repeat(36)),
+            token("gh", "p_", &"a".repeat(36)),
+            token("github_", "pat_", &"a".repeat(36)),
+            token("xox", "b-", "1234567890-abcdef123456"),
+            token("xox", "p-", "1234567890-abcdef123456"),
+            token("xap", "p-", "1234567890-abcdef123456"),
+            token("sk-", "proj-", &"A".repeat(30)),
+            token("nv", "api-", &"A".repeat(24)),
+            token("AK", "IA", "IOSFODNN7EXAMPLE"),
+        ];
+        for case in &cases {
+            assert!(
+                contains_secret_pattern(case),
+                "not detected: {}…",
+                &case[..4]
+            );
+        }
+    }
+
+    #[test]
+    fn detects_provider_key_environment_assignments() {
+        let cases = [
+            assignment("NVIDIA_", "API_KEY", "my_real_secret_value_123"),
+            assignment("GEMINI_", "API_KEY", "my_real_secret_value_123"),
+            assignment("DEEPAI_", "API_KEY", "my_real_secret_value_123"),
+            assignment("OPENCODE_", "CONSOLE_TOKEN", "my_real_secret_value_123"),
+            assignment("MY_SERVICE_", "ACCESS_KEY", "my_real_secret_value_123"),
+        ];
+        for case in &cases {
+            assert!(contains_secret_pattern(case), "not detected: {case}");
+        }
+    }
+
+    #[test]
+    fn ignores_benign_text_short_strings_and_placeholders() {
+        let benign = [
+            "Summarize worker-dispatch.rs without secrets",
+            "check task-sk-short-id and AKIA123",
+            "Reply with exactly: COLAB_LLM_OK",
+            "AIzaShort",
+            "ghp_short",
+            "xoxb-123",
+        ];
+        for text in benign {
+            assert!(!contains_secret_pattern(text), "false positive: {text}");
+        }
+        let placeholders = [
+            assignment("NVIDIA_", "API_KEY", "$NVIDIA_API_KEY"),
+            assignment("NVIDIA_", "API_KEY", "<redacted>"),
+            assignment("GEMINI_", "API_KEY", "your_key_here"),
+        ];
+        for text in &placeholders {
+            assert!(!contains_secret_pattern(text), "false positive: {text}");
+        }
+    }
+
+    fn quoted_literals(text: &str) -> Vec<String> {
+        text.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(ToOwned::to_owned)
+            .collect()
+    }
+
+    fn guard_prefix_literals(source: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for line in source.lines() {
+            let code = line.split("//").next().unwrap_or("");
+            if let Some(idx) = code.find("for prefix in [") {
+                out.extend(quoted_literals(&code[idx..]));
+            }
+            if let Some(idx) = code.find("starts_with(i, ") {
+                out.extend(quoted_literals(&code[idx..]));
+            }
+            if let Some(idx) = code.find("has_prefixed_secret(") {
+                let lits = quoted_literals(&code[idx..]);
+                if lits.len() >= 2 {
+                    out.push(format!("{}{}", lits[0], lits[1]));
+                }
+            }
+        }
+        out
+    }
+
+    /// Runtime guards that still match prefixes locally must stay inside the
+    /// shared table. Delete this test once every guard uses `secret_patterns`.
+    #[test]
+    fn runtime_guard_prefixes_stay_covered_by_shared_table() {
+        let sources = [
+            include_str!("colab-llm.rs"),
+            include_str!("worker-dispatch.rs"),
+            include_str!("deepai-relay.rs"),
+        ];
+        let mut prefixes = Vec::new();
+        for source in sources {
+            prefixes.extend(guard_prefix_literals(source));
+        }
+        assert!(
+            prefixes.len() >= 10,
+            "guard prefix parser found too few literals: {prefixes:?}"
+        );
+        for prefix in prefixes {
+            let covered = (1..=64).any(|n| {
+                let probe = format!("{prefix}{}", "A".repeat(n));
+                secret_patterns::scan_token_patterns(&probe).is_some()
+            });
+            assert!(
+                covered,
+                "guard prefix {prefix:?} is missing from secret_patterns::TOKEN_PATTERNS"
+            );
+        }
+    }
 }

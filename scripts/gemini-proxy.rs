@@ -32,11 +32,12 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::env;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_MODELS: &[&str] = &[
@@ -342,6 +343,84 @@ struct ApiError {
     message: String,
 }
 
+/// Deletes a temporary file when it goes out of scope.
+struct TempFileGuard {
+    path: PathBuf,
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Writes `payload` to a fresh 0600 file. `create_new` fails instead of
+/// following a pre-existing symlink at the generated path.
+fn create_secure_temp_payload(payload: &str) -> Result<TempFileGuard, String> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let path = env::temp_dir().join(format!("gemini-proxy-req-{pid}-{nanos}.json"));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| format!("failed to create temp payload {}: {e}", path.display()))?;
+    file.write_all(payload.as_bytes())
+        .map_err(|e| format!("failed to write temp payload: {e}"))?;
+    Ok(TempFileGuard { path })
+}
+
+fn escape_curl_cfg(s: &str) -> Result<String, String> {
+    if s.contains('\n') || s.contains('\r') || s.contains('\0') {
+        return Err("control character not allowed in curl config value".to_string());
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            _ => out.push(c),
+        }
+    }
+    Ok(out)
+}
+
+/// curl argv. The API key and the prompt body are passed via `-K -` (stdin)
+/// and a 0600 file, so they never appear in the process argument list.
+fn curl_args(timeout: f64) -> Vec<String> {
+    vec![
+        "-q".to_string(),
+        "-sS".to_string(),
+        "--max-time".to_string(),
+        format!("{timeout}"),
+        "-w".to_string(),
+        "\n%{http_code}".to_string(),
+        "-K".to_string(),
+        "-".to_string(),
+    ]
+}
+
+fn build_curl_config(url: &str, key: &str, payload_path: &Path) -> Result<String, String> {
+    let url_esc = escape_curl_cfg(url)?;
+    let key_esc = escape_curl_cfg(key)?;
+    let path_str = payload_path
+        .to_str()
+        .ok_or_else(|| "non-utf8 temp payload path".to_string())?;
+    let data_esc = escape_curl_cfg(&format!("@{path_str}"))?;
+    Ok(format!(
+        "url = \"{url_esc}\"\n\
+         request = \"POST\"\n\
+         header = \"x-goog-api-key: {key_esc}\"\n\
+         header = \"Content-Type: application/json\"\n\
+         header = \"User-Agent: gemini-proxy/1.0\"\n\
+         data-binary = \"{data_esc}\"\n"
+    ))
+}
+
 fn call_api(
     prompt: &str,
     model: &str,
@@ -360,30 +439,17 @@ fn call_api(
     let body_str = serde_json::to_string(&body).unwrap_or_default();
     let url = format!("{}/{}:generateContent", API_BASE, model);
     let started = Instant::now();
-    let tmp = std::env::temp_dir().join(format!("gemini-proxy-{}.json", std::process::id()));
-    let output = Command::new("curl")
-        .args([
-            "-sS",
-            "-X",
-            "POST",
-            &url,
-            "-H",
-            "Content-Type: application/json",
-            "-H",
-            &format!("x-goog-api-key: {}", key),
-            "-H",
-            "User-Agent: gemini-proxy/1.0",
-            "-d",
-            &body_str,
-            "--max-time",
-            &format!("{}", timeout),
-            "-o",
-            tmp.to_str().unwrap_or_default(),
-            "-w",
-            "%{http_code}",
-        ])
-        .output();
-    let output = match output {
+    let payload_file =
+        create_secure_temp_payload(&body_str).map_err(|message| ApiError { code: 0, message })?;
+    let curl_cfg = build_curl_config(&url, key, &payload_file.path)
+        .map_err(|message| ApiError { code: 0, message })?;
+    let child = Command::new("curl")
+        .args(curl_args(timeout))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child {
         Ok(o) => o,
         Err(e) => {
             return Err(ApiError {
@@ -392,10 +458,33 @@ fn call_api(
             })
         }
     };
-    let status_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let code: i32 = status_str.parse().unwrap_or(0);
-    let payload_str = fs::read_to_string(&tmp).unwrap_or_default();
-    let _ = fs::remove_file(&tmp);
+    if let Some(mut stdin) = child.stdin.take() {
+        if let Err(e) = stdin.write_all(curl_cfg.as_bytes()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(ApiError {
+                code: 0,
+                message: e.to_string(),
+            });
+        }
+    }
+    let output = match child.wait_with_output() {
+        Ok(o) => o,
+        Err(e) => {
+            return Err(ApiError {
+                code: 0,
+                message: e.to_string(),
+            })
+        }
+    };
+    let combined = String::from_utf8_lossy(&output.stdout).into_owned();
+    let (payload_str, code) = match combined.rsplit_once('\n') {
+        Some((body, code_str)) => (
+            body.to_string(),
+            code_str.trim().parse::<i32>().unwrap_or(0),
+        ),
+        None => (String::new(), 0),
+    };
     if code >= 400 {
         let detail = payload_str.clone();
         let message = (|| {
@@ -1519,4 +1608,54 @@ fn py_json(compact: &str) -> String {
 
 fn sorted_keys(m: &BTreeMap<&str, &str>) -> String {
     m.keys().copied().collect::<Vec<_>>().join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn curl_argv_carries_no_api_key_or_body() {
+        let key = "test-key-abc123";
+        let body = "{\"contents\":[{\"parts\":[{\"text\":\"PROMPT_MARKER\"}]}]}";
+        let payload = create_secure_temp_payload(body).unwrap();
+        let path = payload.path.to_string_lossy().into_owned();
+        let config = build_curl_config(
+            "https://example.invalid/v1beta/models/m:generateContent",
+            key,
+            &payload.path,
+        )
+        .unwrap();
+
+        let argv = curl_args(12.5).join(" ");
+        assert!(!argv.contains(key), "api key leaked into argv: {argv}");
+        assert!(
+            !argv.contains("PROMPT_MARKER"),
+            "prompt body leaked into argv: {argv}"
+        );
+        assert!(
+            !argv.contains(&path),
+            "payload path leaked into argv: {argv}"
+        );
+        assert!(argv.contains("-K -"), "curl must read config from stdin");
+
+        assert!(config.contains(&format!("x-goog-api-key: {key}")));
+        assert!(config.contains(&format!("data-binary = \"@{path}\"")));
+        assert!(!config.contains("PROMPT_MARKER"));
+    }
+
+    #[test]
+    fn temp_payload_is_0600_and_removed_on_drop() {
+        let body = "{\"contents\":[{\"parts\":[{\"text\":\"secret prompt\"}]}]}";
+        let path = {
+            let guard = create_secure_temp_payload(body).unwrap();
+            let path = guard.path.clone();
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "temp payload must be 0600");
+            assert_eq!(fs::read_to_string(&path).unwrap(), body);
+            path
+        };
+        assert!(!path.exists(), "temp payload must be removed on drop");
+    }
 }
