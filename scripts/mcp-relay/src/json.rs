@@ -14,10 +14,7 @@ pub enum Value {
 impl Value {
     pub fn get(&self, key: &str) -> Option<&Value> {
         match self {
-            Value::Object(entries) => entries
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v),
+            Value::Object(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
@@ -254,12 +251,18 @@ mod tests {
     #[test]
     fn parses_nested() {
         let v = parse(r#"{"a":[1,true,null],"b":{"c":"x"}}"#).unwrap();
-        assert_eq!(v.get("a"), Some(&Value::Array(vec![
-            Value::Number("1".into()),
-            Value::Bool(true),
-            Value::Null,
-        ])));
-        assert_eq!(v.get("b").and_then(|b| b.get("c")), Some(&Value::String("x".into())));
+        assert_eq!(
+            v.get("a"),
+            Some(&Value::Array(vec![
+                Value::Number("1".into()),
+                Value::Bool(true),
+                Value::Null,
+            ]))
+        );
+        assert_eq!(
+            v.get("b").and_then(|b| b.get("c")),
+            Some(&Value::String("x".into()))
+        );
     }
 
     #[test]
@@ -297,7 +300,12 @@ fn escape_into(text: &str, out: &mut String) {
 
 /// 挿入順を保つオブジェクトを作る小さなヘルパー。
 pub fn object(entries: Vec<(&str, Value)>) -> Value {
-    Value::Object(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    Value::Object(
+        entries
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+    )
 }
 
 pub fn number(n: i64) -> Value {

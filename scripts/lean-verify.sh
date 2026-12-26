@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Lean 4 formal verification for policy-guard (run from a systemd timer).
 # Rebuilds the prover and re-checks that no `sorryAx` / custom axioms slipped in.
-# Deprecated: prefer scripts/lean-verify.rs (kept for compatibility).
 set -uo pipefail
 repo="${POLICY_GUARD_REPO:-$HOME/work/repos/policy-guard}"
 log="${LEAN_VERIFY_LOG:-$HOME/.local/share/lean-verify.log}"

@@ -1184,31 +1184,6 @@ const TUI_PERMISSION_SETTLE_MS = 500;
 const TUI_EARLY_ROOTS_MAX = 32;
 const TUI_RESOLVED_REQUESTS_MAX = 256;
 const TUI_ENDPOINT_CHECK_TICKS = 50;
-const TUI_TICK_ERROR_LOG_INTERVAL_MS = 60000;
-
-function redactSecrets(text) {
-  let out = String(text ?? "");
-  const knownSecrets = [
-    cachedEndpointValues?.ORCA_AGENT_HOOK_TOKEN,
-    process.env.ORCA_AGENT_HOOK_TOKEN,
-    process.env.ORCA_AGENT_LAUNCH_TOKEN,
-  ];
-  for (const secret of knownSecrets) {
-    if (typeof secret === "string" && secret.length > 0) {
-      out = out.split(secret).join("[REDACTED]");
-    }
-  }
-  return out
-    .replace(/(https?:\/\/[^/\s:@]+):([^/\s@]+)@/gi, "$1:[REDACTED]@")
-    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]")
-    .replace(/\b((?:api[_-]?key|token|secret|password|passwd|auth(?:orization)?|cookie)\s*[:=]\s*['"]?)[^\s'",;]+/gi, "$1[REDACTED]")
-    .replace(/\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|nvapi-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16})\b/g, "[REDACTED]");
-}
-
-function formatSafeError(err) {
-  const raw = err instanceof Error ? (err.message || err.name) : String(err);
-  return redactSecrets(raw);
-}
 
 function isOpenCode2TuiContext(ctx) {
   return typeof ctx?.ui?.router?.current === "function" && typeof ctx?.data?.listen === "function";
@@ -1462,8 +1437,6 @@ async function setupOpenCode2Tui(ctx) {
       }
     });
     // Route changes and reconnect rehydration can happen without events.
-    let lastTickErrorLogAt = 0;
-    let suppressedTickErrors = 0;
     const tick = setInterval(() => {
       try {
         publish();
@@ -1472,17 +1445,7 @@ async function setupOpenCode2Tui(ctx) {
           const level = lastLevel;
           void enqueueLifecycle(() => deliver(level, false));
         }
-      } catch (err) {
-        const now = Date.now();
-        if (lastTickErrorLogAt === 0 || now - lastTickErrorLogAt >= TUI_TICK_ERROR_LOG_INTERVAL_MS) {
-          const suffix = suppressedTickErrors > 0 ? ` (${suppressedTickErrors} suppressed)` : "";
-          lastTickErrorLogAt = now;
-          suppressedTickErrors = 0;
-          console.warn(`[orca-hook] TUI tick failed${suffix}:`, formatSafeError(err));
-        } else {
-          suppressedTickErrors += 1;
-        }
-      }
+      } catch {}
     }, TUI_TICK_MS);
     if (tick.unref) tick.unref();
     publish();
