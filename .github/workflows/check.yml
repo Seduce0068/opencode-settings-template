@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -71,7 +71,7 @@ jobs:
               print('invalid skills:', bad[:10]); raise SystemExit(1)
           print('skills: OK')
           PY
-      - name: Syntax checks (shell, Python, JSON)
+      - name: Syntax checks (shell, Python, JSON, CJS)
         shell: bash
         run: |
           set -euo pipefail
@@ -84,4 +84,8 @@ jobs:
           while IFS= read -r f; do
             python3 -m json.tool "$f" >/dev/null
           done < <(git ls-files '*.json')
+          while IFS= read -r f; do
+            node --check "$f"
+          done < <(git ls-files '*.cjs')
+          node --test mcp-paths.test.cjs
           echo 'syntax: OK'

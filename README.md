@@ -33,7 +33,7 @@ cat mcp-paths.cjs
 ## 注意事項
 
 - `opencode.jsonc` は秘密情報を含むため本テンプレートには含まれません。利用者は自分の環境に合わせて作成してください（`.gitignore` により追跡外です）。
-- MCP モジュールは固定ルート（`mcp-paths.cjs`）経由で解決されます。利用前にパスを確認してください。
+- MCP モジュールは固定ルート（`mcp-paths.cjs`）経由で解決されます。利用前にパスを確認してください。Windows ネイティブ環境では `%APPDATA%\npm\node_modules` および `NPM_CONFIG_PREFIX` 配下を自動探索し、任意の配置先を使う場合は環境変数 `OPENCODE_NODE_MODULES` で上書きできます（例: `setx OPENCODE_NODE_MODULES "$env:APPDATA\npm\node_modules"`）。
 - 変更時は [AGENTS.md](AGENTS.md) の Tier 0 サニタイズ規約を確認してください。
 
 ## ライセンス
