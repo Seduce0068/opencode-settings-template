@@ -4,7 +4,7 @@ OpenCode 向けのグローバル設定・カスタムエージェント定義�
 補助スクリプトの汎用テンプレート（Tier 0 公開版）です。
 個人環境固有のパス・ドメイン・バックアップ設定・作業ログを除外済みです。
 
-> 同期元: `Seduce0068/grobalOpencodeSettings`（コミット `1b253f4`、最終同期日: 2026-12-28）
+> 非公開 upstream と同期（最終同期日: 2026-12-28）
 
 `opencode.jsonc` は全プラットフォームで同一構成を保ち、環境依存の差は次の 3 層で吸収します
 （パス置換スクリプトや git フックは使いません）。
@@ -181,7 +181,8 @@ pkg install -y python-cryptography
 uv tool install -p "$(command -v python3)" --find-links wheels serena-agent
 ```
 
-`cryptography` は Termux パッケージ版に差し替えます。
+`cryptography` は Termux パッケージ版に差し替えます
+（`python3.14` の部分は利用中の Python バージョンに合わせて読み替えてください）。
 
 ```bash
 SYS=/data/data/com.termux/files/usr/lib/python3.14/site-packages
