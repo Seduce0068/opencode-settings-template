@@ -3,36 +3,117 @@
 /**
  * Cross-platform module resolution for Node-based MCP servers.
  *
- * The same opencode.jsonc is shared by Termux (Android) and desktop Linux.
- * Node's absolute path and the npm global prefix differ per platform, so the
- * launchers resolve packages from a list of candidate roots instead of
+ * The same opencode.jsonc is shared by Termux (Android), desktop Linux, and
+ * Windows. Node's absolute path and the npm global prefix differ per platform,
+ * so the launchers resolve packages from a list of candidate roots instead of
  * embedding a platform-specific absolute path in the configuration.
  *
  * Resolution order:
  *   1. OPENCODE_NODE_MODULES (explicit override, kept for compatibility)
- *   2. $HOME/.local/share/opencode/mcp/node_modules (documented fixed root)
- *   3. $HOME/.config/opencode/node_modules (legacy per-config root)
- *   4. $HOME/.npm-global/lib/node_modules (npm prefix used on Kubuntu)
- *   5. /usr/local/lib/node_modules and /usr/lib/node_modules (system-wide)
- *   6. /data/data/com.termux/files/usr/lib/node_modules (Termux global)
+ *   2. <home>/.local/share/opencode/mcp/node_modules (documented fixed root)
+ *   3. <home>/.config/opencode/node_modules (legacy per-config root)
+ *   4. NPM_CONFIG_PREFIX (Windows: <prefix>\node_modules, Unix: <prefix>/lib/node_modules)
+ *   5. Windows global npm roots: %APPDATA%\npm\node_modules (or
+ *      <home>\AppData\Roaming\npm\node_modules on win32), %ProgramFiles%\nodejs\node_modules
+ *   6. Unix/Termux global roots: <home>/.npm-global/lib/node_modules,
+ *      /usr/local/lib/node_modules, /usr/lib/node_modules,
+ *      /data/data/com.termux/files/usr/lib/node_modules
  */
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const home = process.env.HOME || os.homedir();
 const TERMUX_CHROMIUM = "/data/data/com.termux/files/usr/lib/chromium/chrome";
 
-const moduleRoots = [
-  process.env.OPENCODE_NODE_MODULES,
-  path.join(home, ".local/share/opencode/mcp/node_modules"),
-  path.join(home, ".config/opencode/node_modules"),
-  path.join(home, ".npm-global/lib/node_modules"),
-  "/usr/local/lib/node_modules",
-  "/usr/lib/node_modules",
-  "/data/data/com.termux/files/usr/lib/node_modules",
-].filter((root) => typeof root === "string" && root.length > 0);
+/**
+ * Normalize a non-empty string environment value, returning null when blank.
+ *
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function nonEmpty(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Build the ordered, deduplicated list of candidate node_modules roots.
+ *
+ * @param {object} [options]
+ * @param {NodeJS.ProcessEnv} [options.env]
+ * @param {string} [options.platform]
+ * @param {string} [options.homeDir]
+ * @param {typeof path} [options.pathModule]
+ * @returns {string[]}
+ */
+function buildModuleRoots(options = {}) {
+  const env = options.env || process.env;
+  const platform = options.platform || process.platform;
+  const isWin = platform === "win32";
+  const p = options.pathModule || (isWin ? path.win32 : path);
+  const home =
+    nonEmpty(env.HOME) ||
+    nonEmpty(env.USERPROFILE) ||
+    nonEmpty(options.homeDir !== undefined ? options.homeDir : os.homedir());
+
+  const candidates = [];
+  const add = (candidate) => {
+    const val = nonEmpty(candidate);
+    if (val) candidates.push(val);
+  };
+
+  add(env.OPENCODE_NODE_MODULES);
+
+  if (home) {
+    add(p.join(home, ".local", "share", "opencode", "mcp", "node_modules"));
+    add(p.join(home, ".config", "opencode", "node_modules"));
+  }
+
+  const npmPrefix = nonEmpty(env.NPM_CONFIG_PREFIX) || nonEmpty(env.npm_config_prefix);
+  if (npmPrefix) {
+    add(
+      isWin
+        ? p.join(npmPrefix, "node_modules")
+        : p.join(npmPrefix, "lib", "node_modules"),
+    );
+  }
+
+  const appData = nonEmpty(env.APPDATA);
+  if (appData) {
+    add(p.join(appData, "npm", "node_modules"));
+  } else if (isWin && home) {
+    add(p.join(home, "AppData", "Roaming", "npm", "node_modules"));
+  }
+
+  if (isWin) {
+    const programFiles = nonEmpty(env.ProgramFiles);
+    if (programFiles) {
+      add(p.join(programFiles, "nodejs", "node_modules"));
+    }
+  } else {
+    if (home) {
+      add(p.join(home, ".npm-global", "lib", "node_modules"));
+    }
+    add("/usr/local/lib/node_modules");
+    add("/usr/lib/node_modules");
+    add("/data/data/com.termux/files/usr/lib/node_modules");
+  }
+
+  const seen = new Set();
+  const roots = [];
+  for (const root of candidates) {
+    const key = isWin ? root.toLowerCase() : root;
+    if (!seen.has(key)) {
+      seen.add(key);
+      roots.push(root);
+    }
+  }
+  return roots;
+}
+
+const moduleRoots = buildModuleRoots();
 
 /**
  * Check whether any of the given CLI flag names is already present in args,
@@ -53,23 +134,31 @@ function hasFlag(args, ...names) {
  *
  * @param {string} relativeEntry Path under node_modules, e.g.
  *   "@playwright/mcp/cli.js".
+ * @param {object} [options]
+ * @param {string[]} [options.roots]
+ * @param {typeof path} [options.pathModule]
+ * @param {(p: string) => boolean} [options.existsSync]
  * @returns {string | null} Absolute path when it exists, otherwise null.
  */
-function resolveModule(relativeEntry) {
+function resolveModule(relativeEntry, options = {}) {
   if (typeof relativeEntry !== "string" || relativeEntry.length === 0) {
     return null;
   }
-  if (path.isAbsolute(relativeEntry)) {
+  const p = options.pathModule || path;
+  const exists = options.existsSync || fs.existsSync;
+  const roots = options.roots || moduleRoots;
+
+  if (p.isAbsolute(relativeEntry)) {
     return null;
   }
-  for (const root of moduleRoots) {
-    const resolvedRoot = path.resolve(root);
-    const candidate = path.resolve(resolvedRoot, relativeEntry);
-    const rel = path.relative(resolvedRoot, candidate);
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+  for (const root of roots) {
+    const resolvedRoot = p.resolve(root);
+    const candidate = p.resolve(resolvedRoot, relativeEntry);
+    const rel = p.relative(resolvedRoot, candidate);
+    if (!rel || rel.startsWith("..") || p.isAbsolute(rel)) {
       continue;
     }
-    if (fs.existsSync(candidate)) return candidate;
+    if (exists(candidate)) return candidate;
   }
   return null;
 }
@@ -102,4 +191,11 @@ function spawnNode(entry, args) {
   });
 }
 
-module.exports = { TERMUX_CHROMIUM, hasFlag, moduleRoots, resolveModule, spawnNode };
+module.exports = {
+  TERMUX_CHROMIUM,
+  buildModuleRoots,
+  hasFlag,
+  moduleRoots,
+  resolveModule,
+  spawnNode,
+};
