@@ -3,6 +3,7 @@
 OpenCode 向けのグローバル設定・カスタムエージェント定義・コマンド・MCP ランチャー・
 補助スクリプトの汎用テンプレート（Tier 0 公開版）です。
 個人環境固有のパス・ドメイン・バックアップ設定・作業ログを除外済みです。
+プログラミング用途だけでなく、**Markdown 文書管理や Git の履歴運用**にもそのまま活用できるため、一般層への OpenCode 導入時のベース設定としても利用できます。
 
 > 非公開 upstream と同期（最終同期日: 2026-12-28）
 
@@ -70,6 +71,11 @@ for d in "$HOME/.cargo/bin" "$HOME/.local/bin"; do
 done
 ```
 
+### ドメイン不要のリモート接続（Tailscale・任意）
+
+独自ドメインを持っていない環境でも、自宅 PC に [Tailscale](https://tailscale.com/) を導入するだけで、ポート開放なしに別 PC やスマホから安全に自宅 PC の OpenCode へ接続できます（スマホ連携は任意）。
+Android 等で **AdGuard（ローカル VPN）** を使っている場合は OS の VPN 枠が 1 つのため同時常駐できません。接続時だけ AdGuard を一時停止して Tailscale を ON にする手動切替で回避してください。詳細な手順は `agents-template` の `docs/SHARING-QUICKSTART.md` を参照してください。
+
 `mcp-paths.cjs` は次の順でモジュールを探索します。
 
 1. `OPENCODE_NODE_MODULES`（明示的な上書き用）
@@ -98,10 +104,14 @@ npm install --prefix "$HOME/.local/share/opencode/mcp" \
 
 `package.json` と `package-lock.json` が生成され、バージョンが固定されます。
 
-### Termux
+### Termux（Android・任意）
+
+Google Play 版は更新停止・非互換のため避け、**F-Droid 版または GitHub Releases 版**の Termux を導入してください。
+自宅 PC へ Tailscale 経由で SSH 接続するだけの軽量運用でも、端末ローカル運用でも利用できます。
 
 ```bash
-pkg install -y nodejs-lts bash chromium
+pkg update && pkg upgrade -y
+pkg install -y git openssh nodejs-lts bash chromium
 export OPENCODE_LD_PRELOAD="/data/data/com.termux/files/usr/lib/libtermux-exec.so"
 ```
 
