@@ -54,6 +54,22 @@ cat mcp-paths.cjs
 | MCP モジュール | 下記いずれかの `node_modules` に導入済みであること |
 | `OPENCODE_LD_PRELOAD` | Termux の `libtermux-exec.so`（任意） |
 
+### Windows 推奨前提（導入導線）
+
+Windows 環境では、補助スクリプト（`scripts/*.rs` / `.sh`）やツール連携を安定して動かすため、以下 3 点を前提として導入することを推奨します。
+
+- **Git Bash**（Git for Windows 同梱の `bash` / `sqlite3` / GNU ユーティリティ）
+- **Rust ツールチェーン**（`rustup` 経由の `cargo` / `rustc`）
+- **`rust-script`**（`cargo install rust-script`）
+
+Git Bash のログインシェルで `~/.cargo/bin` や `~/.local/bin` が見えない場合は、`~/.bashrc` に冪等な PATH 追加を入れてください。
+
+```bash
+for d in "$HOME/.cargo/bin" "$HOME/.local/bin"; do
+  case ":$PATH:" in *":$d:"*) ;; *) export PATH="$d:$PATH" ;; esac
+done
+```
+
 `mcp-paths.cjs` は次の順でモジュールを探索します。
 
 1. `OPENCODE_NODE_MODULES`（明示的な上書き用）
