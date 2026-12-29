@@ -3,8 +3,9 @@
 
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 // ---------- minimal JSON parser (same as session-links-export) ----------
 #[derive(Clone)]
@@ -246,37 +247,49 @@ fn parse_json(s: &str) -> Result<JsonValue, String> {
 // ---------- helpers ----------
 
 fn home() -> PathBuf {
-    PathBuf::from(env::var("HOME").unwrap_or_default())
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 fn escape_sql(s: &str) -> String {
-    s.replace('\'', "''")
+    s.replace('\0', "").replace('\'', "''")
 }
 
-fn sqlite_exec(db: &PathBuf, sql: &str) -> Result<(), String> {
-    let out = Command::new("sqlite3")
-        .arg(db)
-        .arg(sql)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).to_string())
+fn run_sqlite_stdin(db: &PathBuf, extra_args: &[&str], sql: &str) -> Result<String, String> {
+    let mut cmd = Command::new("sqlite3");
+    cmd.arg("-bail");
+    cmd.args(extra_args);
+    cmd.arg(db)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let trimmed = sql.trim_end();
+        stdin
+            .write_all(trimmed.as_bytes())
+            .map_err(|e| e.to_string())?;
+        if !trimmed.ends_with(';') {
+            stdin.write_all(b";").map_err(|e| e.to_string())?;
+        }
+        stdin.write_all(b"\n").map_err(|e| e.to_string())?;
     }
-}
-
-fn sqlite_query(db: &PathBuf, sql: &str) -> Result<String, String> {
-    let out = Command::new("sqlite3")
-        .arg("-json")
-        .arg(db)
-        .arg(sql)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).to_string());
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+fn sqlite_exec(db: &PathBuf, sql: &str) -> Result<(), String> {
+    run_sqlite_stdin(db, &[], sql).map(|_| ())
+}
+
+fn sqlite_query(db: &PathBuf, sql: &str) -> Result<String, String> {
+    run_sqlite_stdin(db, &["-json"], sql)
 }
 
 fn text_of(v: &JsonValue) -> Option<String> {
@@ -402,10 +415,13 @@ fn main() -> ExitCode {
     if rebuild || doc_count == 0 {
         // rebuild
         // delete
-        let _ = sqlite_exec(&index, "DELETE FROM docs;");
+        if let Err(e) = sqlite_exec(&index, "DELETE FROM docs;") {
+            eprintln!("index clear error: {e}");
+            return ExitCode::FAILURE;
+        }
         let mut rows_inserted = 0i64;
         // session_message
-        let sql = "SELECT session_id, id, type, time_created, data FROM session_message WHERE type IN ('user','system','synthetic')".to_string();
+        let sql = "SELECT session_id, id, type, time_created, data FROM session_message WHERE type IN ('user','system','synthetic');".to_string();
         let src_text = sqlite_query(&source, &sql).unwrap_or_default();
         let mut sql_batch = String::new();
         if let Ok(v) = parse_json(src_text.trim()) {
@@ -435,7 +451,7 @@ fn main() -> ExitCode {
             }
         }
         // session_part text
-        let sql2 = "SELECT session_id, message_id, type, time_created, data FROM session_part WHERE type = 'text'".to_string();
+        let sql2 = "SELECT session_id, message_id, type, time_created, data FROM session_part WHERE type = 'text';".to_string();
         let src_text2 = sqlite_query(&source, &sql2).unwrap_or_default();
         if let Ok(v) = parse_json(src_text2.trim()) {
             if let Some(arr) = v.as_array() {
@@ -465,7 +481,10 @@ fn main() -> ExitCode {
         if !sql_batch.is_empty() {
             // wrap in transaction
             let full = format!("BEGIN;\n{}COMMIT;\n", sql_batch);
-            let _ = sqlite_exec(&index, &full);
+            if let Err(e) = sqlite_exec(&index, &full) {
+                eprintln!("index insert error: {e}");
+                return ExitCode::FAILURE;
+            }
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
