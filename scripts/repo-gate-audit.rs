@@ -3,12 +3,17 @@
 
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn home() -> PathBuf {
-    PathBuf::from(env::var("HOME").unwrap_or_default())
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 fn collect_git_repos(dir: &Path, depth: usize, maxdepth: usize, out: &mut Vec<PathBuf>) {
@@ -53,10 +58,17 @@ fn has_glob_prefix(dir: &Path, prefix: &str) -> bool {
 }
 
 fn is_executable(path: &Path) -> bool {
-    if let Ok(meta) = fs::metadata(path) {
-        return meta.permissions().mode() & 0o111 != 0;
+    #[cfg(unix)]
+    {
+        if let Ok(meta) = fs::metadata(path) {
+            return meta.permissions().mode() & 0o111 != 0;
+        }
+        false
     }
-    false
+    #[cfg(not(unix))]
+    {
+        fs::metadata(path).map(|meta| meta.is_file()).unwrap_or(false)
+    }
 }
 
 fn main() {

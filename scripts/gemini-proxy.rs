@@ -34,6 +34,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -49,7 +50,11 @@ const DEFAULT_MODELS: &[&str] = &[
 const RESPONSE_MARK: &str = "## Response";
 
 fn home() -> PathBuf {
-    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 /// fnox(age) から GEMINI_API_KEY を取得する（値は出力しない）。
@@ -363,11 +368,13 @@ fn create_secure_temp_payload(payload: &str) -> Result<TempFileGuard, String> {
         .unwrap_or(0);
     let pid = std::process::id();
     let path = env::temp_dir().join(format!("gemini-proxy-req-{pid}-{nanos}.json"));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&path)
         .map_err(|e| format!("failed to create temp payload {}: {e}", path.display()))?;
     file.write_all(payload.as_bytes())
         .map_err(|e| format!("failed to write temp payload: {e}"))?;
@@ -1613,6 +1620,7 @@ fn sorted_keys(m: &BTreeMap<&str, &str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -1651,8 +1659,11 @@ mod tests {
         let path = {
             let guard = create_secure_temp_payload(body).unwrap();
             let path = guard.path.clone();
-            let mode = fs::metadata(&path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600, "temp payload must be 0600");
+            #[cfg(unix)]
+            {
+                let mode = fs::metadata(&path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600, "temp payload must be 0600");
+            }
             assert_eq!(fs::read_to_string(&path).unwrap(), body);
             path
         };

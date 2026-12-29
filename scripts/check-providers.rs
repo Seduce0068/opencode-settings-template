@@ -12,12 +12,17 @@
 use std::env;
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn home() -> PathBuf {
-    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 fn get_env(name: &str) -> Option<String> {
@@ -67,18 +72,21 @@ fn probe(url: &str, extra_headers: &[String], body: Option<&str>) -> String {
         ));
     }
     let write = || -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&header_path)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&header_path)?;
         file.write_all(config.as_bytes())
     };
     if write().is_err() {
         return "000".to_string();
     }
+    let null_sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let mut cmd = Command::new("curl");
-    cmd.args(["-q", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "25", "-K"])
+    cmd.args(["-q", "-s", "-o", null_sink, "-w", "%{http_code}", "--max-time", "25", "-K"])
         .arg(&header_path);
     if let Some(body) = body {
         cmd.args(["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-"]);

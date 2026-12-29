@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -500,6 +501,7 @@ fn cache_key_hex(endpoint: &str, payload: &str) -> String {
 fn home_dir() -> Option<PathBuf> {
     env::var_os("HOME")
         .filter(|v| !v.is_empty())
+        .or_else(|| env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
         .map(PathBuf::from)
 }
 
@@ -577,11 +579,13 @@ fn create_secure_temp_payload(payload: &str) -> Result<TempFileGuard, String> {
         .unwrap_or(0);
     let pid = std::process::id();
     let path = env::temp_dir().join(format!("gemini-decision-req-{pid}-{nanos}.json"));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&path)
         .map_err(|e| format!("failed to create temp payload {}: {e}", path.display()))?;
     file.write_all(payload.as_bytes())
         .map_err(|e| format!("failed to write temp payload: {e}"))?;
