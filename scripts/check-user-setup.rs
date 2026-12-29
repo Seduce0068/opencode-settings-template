@@ -5,12 +5,17 @@
 
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn home() -> PathBuf {
-    PathBuf::from(env::var_os("HOME").unwrap_or_default())
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 fn row(item: &str, state: &str, detail: &str) {
@@ -50,9 +55,16 @@ fn which(program: &str) -> bool {
 }
 
 fn is_executable(path: &Path) -> bool {
-    match fs::metadata(path) {
-        Ok(meta) => meta.is_file() && (meta.permissions().mode() & 0o111) != 0,
-        Err(_) => false,
+    #[cfg(unix)]
+    {
+        match fs::metadata(path) {
+            Ok(meta) => meta.is_file() && (meta.permissions().mode() & 0o111) != 0,
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        fs::metadata(path).map(|meta| meta.is_file()).unwrap_or(false)
     }
 }
 

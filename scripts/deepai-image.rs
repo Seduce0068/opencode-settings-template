@@ -20,12 +20,17 @@ use serde_json::Value;
 use std::env;
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
 fn home() -> PathBuf {
-    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 fn main() -> ExitCode {
@@ -64,11 +69,13 @@ fn main() -> ExitCode {
     let header = dir.join(format!("{unique}.header"));
     let response_path = dir.join(format!("{unique}.json"));
     let write_header = || -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&header)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&header)?;
         file.write_all(format!("api-key: {key}\n").as_bytes())
     };
     if let Err(err) = write_header() {

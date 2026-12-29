@@ -31,7 +31,11 @@ const APPIMAGE_GLOB_SUFFIX: &str = ".AppImage";
 const RESPONSE_MARK: &str = "## Response";
 
 fn home_dir() -> PathBuf {
-    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 fn store_dir() -> PathBuf {
@@ -51,23 +55,30 @@ fn expanduser(input: &str) -> PathBuf {
 }
 
 fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(path)
-        .map(|meta| meta.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::metadata(path).map(|meta| meta.is_file()).unwrap_or(false)
+    }
 }
 
 fn which(name: &str) -> bool {
-    if name.contains('/') {
+    if name.contains('/') || name.contains('\\') {
         let path = Path::new(name);
         return path.is_file() && is_executable(path);
     }
     if let Some(path_var) = env::var_os("PATH") {
-        for dir in path_var.to_string_lossy().split(':') {
-            if dir.is_empty() {
+        for dir in env::split_paths(&path_var) {
+            if dir.as_os_str().is_empty() {
                 continue;
             }
-            let candidate = Path::new(dir).join(name);
+            let candidate = dir.join(name);
             if candidate.is_file() && is_executable(&candidate) {
                 return true;
             }

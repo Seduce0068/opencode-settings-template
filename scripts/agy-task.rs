@@ -22,6 +22,7 @@
 #![deny(warnings)]
 
 use std::env;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
@@ -70,7 +71,20 @@ fn main() {
     args.push("-p".into());
     args.push(prompt.join(" "));
 
-    let err = Command::new("agy").args(&args).exec();
-    eprintln!("agy-task: failed to exec agy: {err}");
-    std::process::exit(127);
+    #[cfg(unix)]
+    {
+        let err = Command::new("agy").args(&args).exec();
+        eprintln!("agy-task: failed to exec agy: {err}");
+        std::process::exit(127);
+    }
+    #[cfg(not(unix))]
+    {
+        match Command::new("agy").args(&args).status() {
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+            Err(err) => {
+                eprintln!("agy-task: failed to run agy: {err}");
+                std::process::exit(127);
+            }
+        }
+    }
 }
