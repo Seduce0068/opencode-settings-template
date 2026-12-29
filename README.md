@@ -74,6 +74,7 @@ done
 ### ドメイン不要のリモート接続（Tailscale・任意）
 
 独自ドメインを持っていない環境でも、自宅 PC に [Tailscale](https://tailscale.com/) を導入するだけで、ポート開放なしに別 PC やスマホから安全に自宅 PC の OpenCode へ接続できます（スマホ連携は任意）。
+固定回線・モバイル回線の双方で IPv6 が使える環境では、Tailscale が IPv6 経由の直接接続（Direct）を確立しやすくなり、CGNAT 越えの中継遅延を抑えられます（ポート直開きは不要）。
 Android 等で **AdGuard（ローカル VPN）** を使っている場合は OS の VPN 枠が 1 つのため同時常駐できません。接続時だけ AdGuard を一時停止して Tailscale を ON にする手動切替で回避してください。詳細な手順は `agents-template` の `docs/SHARING-QUICKSTART.md` を参照してください。
 
 `mcp-paths.cjs` は次の順でモジュールを探索します。
