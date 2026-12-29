@@ -3,6 +3,7 @@
 OpenCode 向けのグローバル設定・カスタムエージェント定義・コマンド・MCP ランチャー・
 補助スクリプトの汎用テンプレート（Tier 0 公開版）です。
 個人環境固有のパス・ドメイン・バックアップ設定・作業ログを除外済みです。
+プログラミング用途だけでなく、**Markdown 文書管理や Git の履歴運用**にもそのまま活用できるため、一般層への OpenCode 導入時のベース設定としても利用できます。
 
 > 非公開 upstream と同期（最終同期日: 2026-12-28）
 
@@ -54,6 +55,28 @@ cat mcp-paths.cjs
 | MCP モジュール | 下記いずれかの `node_modules` に導入済みであること |
 | `OPENCODE_LD_PRELOAD` | Termux の `libtermux-exec.so`（任意） |
 
+### Windows 推奨前提（導入導線）
+
+Windows 環境では、補助スクリプト（`scripts/*.rs` / `.sh`）やツール連携を安定して動かすため、以下 3 点を前提として導入することを推奨します。
+
+- **Git Bash**（Git for Windows 同梱の `bash` / `sqlite3` / GNU ユーティリティ）
+- **Rust ツールチェーン**（`rustup` 経由の `cargo` / `rustc`）
+- **`rust-script`**（`cargo install rust-script`）
+
+Git Bash のログインシェルで `~/.cargo/bin` や `~/.local/bin` が見えない場合は、`~/.bashrc` に冪等な PATH 追加を入れてください。
+
+```bash
+for d in "$HOME/.cargo/bin" "$HOME/.local/bin"; do
+  case ":$PATH:" in *":$d:"*) ;; *) export PATH="$d:$PATH" ;; esac
+done
+```
+
+### ドメイン不要のリモート接続（Tailscale・任意）
+
+独自ドメインを持っていない環境でも、自宅 PC に [Tailscale](https://tailscale.com/) を導入するだけで、ポート開放なしに別 PC やスマホから安全に自宅 PC の OpenCode へ接続できます（スマホ連携は任意）。
+固定回線・モバイル回線の双方で IPv6 が使える環境では、Tailscale が IPv6 経由の直接接続（Direct）を確立しやすくなり、CGNAT 越えの中継遅延を抑えられます（ポート直開きは不要）。
+Android 等で **AdGuard（ローカル VPN）** を使っている場合は OS の VPN 枠が 1 つのため同時常駐できません。接続時だけ AdGuard を一時停止して Tailscale を ON にする手動切替で回避してください。詳細な手順は `agents-template` の `docs/SHARING-QUICKSTART.md` を参照してください。
+
 `mcp-paths.cjs` は次の順でモジュールを探索します。
 
 1. `OPENCODE_NODE_MODULES`（明示的な上書き用）
@@ -82,10 +105,14 @@ npm install --prefix "$HOME/.local/share/opencode/mcp" \
 
 `package.json` と `package-lock.json` が生成され、バージョンが固定されます。
 
-### Termux
+### Termux（Android・任意）
+
+Google Play 版は更新停止・非互換のため避け、**F-Droid 版または GitHub Releases 版**の Termux を導入してください。
+自宅 PC へ Tailscale 経由で SSH 接続するだけの軽量運用でも、端末ローカル運用でも利用できます。
 
 ```bash
-pkg install -y nodejs-lts bash chromium
+pkg update && pkg upgrade -y
+pkg install -y git openssh nodejs-lts bash chromium
 export OPENCODE_LD_PRELOAD="/data/data/com.termux/files/usr/lib/libtermux-exec.so"
 ```
 
