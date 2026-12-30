@@ -19,7 +19,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { hasFlag, resolveModule, spawnNode } = require("./mcp-paths.cjs");
+const { hasFlag, resolveHomeDir, resolveModule, spawnNode } = require("./mcp-paths.cjs");
 
 const ENTRY = "@mozilla/firefox-mcp/dist/index.js";
 
@@ -47,9 +47,12 @@ function findFirefoxInPath() {
 
 const entry = resolveModule(ENTRY);
 if (!entry) {
+  const installPrefix = process.platform === "win32"
+    ? '%USERPROFILE%\\.local\\share\\opencode\\mcp'
+    : '"$HOME/.local/share/opencode/mcp"';
   process.stderr.write(
     `Mozilla Firefox MCP not found. Install it with:\n` +
-      `  npm install --prefix "$HOME/.local/share/opencode/mcp" @mozilla/firefox-mcp@latest\n`,
+      `  npm install --prefix ${installPrefix} @mozilla/firefox-mcp@latest\n`,
   );
   process.exit(1);
 }
@@ -67,10 +70,12 @@ if (
   !hasFlag(args, "--profile-path", "--connect-existing", "--android-device") &&
   process.env.CONNECT_EXISTING !== "true"
 ) {
-  const home = process.env.HOME || os.homedir();
+  const home = resolveHomeDir() || os.homedir();
   const profileDir = path.join(home, ".local", "share", "firefox-mcp-profile");
   fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(profileDir, 0o700);
+  if (process.platform !== "win32") {
+    fs.chmodSync(profileDir, 0o700);
+  }
   args.push("--profile-path", profileDir);
 }
 

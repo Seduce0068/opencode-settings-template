@@ -35,9 +35,12 @@ const ENTRY = "@playwright/mcp/cli.js";
 
 const cli = resolveModule(ENTRY);
 if (!cli) {
+  const installPrefix = process.platform === "win32"
+    ? '%USERPROFILE%\\.local\\share\\opencode\\mcp'
+    : '"$HOME/.local/share/opencode/mcp"';
   process.stderr.write(
     `Playwright MCP not found. Install it with:\n` +
-      `  npm install --prefix "$HOME/.local/share/opencode/mcp" @playwright/mcp@latest\n`,
+      `  npm install --prefix ${installPrefix} @playwright/mcp@latest\n`,
   );
   process.exit(1);
 }

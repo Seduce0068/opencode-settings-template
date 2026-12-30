@@ -8,7 +8,7 @@ set -euo pipefail
 
 roots=("$@")
 if [ ${#roots[@]} -eq 0 ]; then
-  roots=("$HOME/document" "$HOME/work" "$HOME/repos")
+  roots=("$HOME/document" "$HOME/work" "$HOME/repos" "$HOME/work/repos")
 fi
 
 printf 'repo\tmarkdownlint\tcli2\tgithooks\thookspath\tci\tagents\tprecommit\n'

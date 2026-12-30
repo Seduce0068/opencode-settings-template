@@ -16,13 +16,15 @@
 //! The API key is read from the environment only; it is never logged.
 //!
 //! std には TLS が無いため、HTTPS の送信だけは curl を子プロセスとして使う
-//! （API キーは子プロセスの環境変数経由で渡し、argv には出さない）。
+//! （API キーは 0600 の一時 curl 設定ファイル経由で渡し、argv には出さない）。
 
 use std::env;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const ENDPOINT: &str = "https://opencode.ai/inference/go/systemone/v1/systemone";
 const DEFAULT_MODEL: &str = "jev-1.14";
@@ -45,7 +47,10 @@ enum Json {
 impl Json {
     fn get(&self, key: &str) -> Option<&Json> {
         match self {
-            Json::Obj(fields) => fields.iter().find(|(name, _)| name == key).map(|(_, value)| value),
+            Json::Obj(fields) => fields
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value),
             _ => None,
         }
     }
@@ -58,7 +63,10 @@ struct Parser {
 
 impl Parser {
     fn new(input: &str) -> Self {
-        Self { chars: input.chars().collect(), pos: 0 }
+        Self {
+            chars: input.chars().collect(),
+            pos: 0,
+        }
     }
 
     fn peek(&self) -> Option<char> {
@@ -184,7 +192,8 @@ impl Parser {
             }
         }
         let raw: String = self.chars[start..self.pos].iter().collect();
-        raw.parse::<f64>().map_err(|_| format!("invalid number {raw}"))?;
+        raw.parse::<f64>()
+            .map_err(|_| format!("invalid number {raw}"))?;
         Ok(Json::Num(raw))
     }
 
@@ -319,7 +328,8 @@ const SHA256_K: [u32; 64] = [
 
 fn sha256_hex(data: &[u8]) -> String {
     let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
     ];
     let mut message = data.to_vec();
     let bit_len = (data.len() as u64).wrapping_mul(8);
@@ -340,8 +350,12 @@ fn sha256_hex(data: &[u8]) -> String {
             ]);
         }
         for index in 16..64 {
-            let s0 = w[index - 15].rotate_right(7) ^ w[index - 15].rotate_right(18) ^ (w[index - 15] >> 3);
-            let s1 = w[index - 2].rotate_right(17) ^ w[index - 2].rotate_right(19) ^ (w[index - 2] >> 10);
+            let s0 = w[index - 15].rotate_right(7)
+                ^ w[index - 15].rotate_right(18)
+                ^ (w[index - 15] >> 3);
+            let s1 = w[index - 2].rotate_right(17)
+                ^ w[index - 2].rotate_right(19)
+                ^ (w[index - 2] >> 10);
             w[index] = w[index - 16]
                 .wrapping_add(s0)
                 .wrapping_add(w[index - 7])
@@ -404,6 +418,74 @@ fn cache_dir() -> PathBuf {
     home().join(".cache/jev-score")
 }
 
+fn ensure_private_dir(path: &Path) -> Result<(), String> {
+    fs::create_dir_all(path)
+        .map_err(|error| format!("jev-score: cannot create {}: {error}", path.display()))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .map_err(|error| format!("jev-score: cannot chmod {}: {error}", path.display()))?;
+    Ok(())
+}
+
+fn write_cache_atomic(path: &Path, hash: &str, content: &str) -> Result<(), String> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("jev-score: invalid cache path {}", path.display()))?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let mut temp_path = PathBuf::new();
+    let mut handle = None;
+    for attempt in 0..100u32 {
+        let candidate = dir.join(format!(
+            ".{hash}.{}-{nanos}-{attempt}.tmp",
+            std::process::id()
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                temp_path = candidate;
+                handle = Some(file);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!(
+                    "jev-score: cannot write {}: {error}",
+                    candidate.display()
+                ))
+            }
+        }
+    }
+    let mut handle = handle.ok_or_else(|| {
+        format!(
+            "jev-score: cannot create temporary cache in {}",
+            dir.display()
+        )
+    })?;
+    let write_result = handle.write_all(content.as_bytes());
+    drop(handle);
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(format!(
+            "jev-score: cannot write {}: {error}",
+            temp_path.display()
+        ));
+    }
+    if let Err(error) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(format!(
+            "jev-score: cannot write {}: {error}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 fn expand_user(text: &str) -> PathBuf {
     if text == "~" {
         return home();
@@ -423,7 +505,11 @@ fn collect_markdown(dir: &Path, found: &mut Vec<PathBuf>) {
         let path = entry.path();
         if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
             collect_markdown(&path, found);
-        } else if path.extension().map(|extension| extension == "md").unwrap_or(false) {
+        } else if path
+            .extension()
+            .map(|extension| extension == "md")
+            .unwrap_or(false)
+        {
             found.push(path);
         }
     }
@@ -451,28 +537,35 @@ fn expand_targets(targets: &[String]) -> Vec<PathBuf> {
 // Scoring.
 // ---------------------------------------------------------------------------
 
-fn read_state(path: &Path, limit: usize) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|error| format!("jev-score: cannot read {}: {error}", path.display()))?;
+fn read_state(path: &Path, limit: i64) -> Result<String, String> {
+    let bytes = fs::read(path)
+        .map_err(|error| format!("jev-score: cannot read {}: {error}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
+    if limit <= 0 {
+        return Ok(String::new());
+    }
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
     let chars: Vec<char> = text.chars().collect();
-    let length = chars.len();
-
-    let head_end = ((limit * 4) / 5).min(length);
-    let head: String = chars[..head_end].iter().collect();
-    // Python: text[-limit // 5:]  (floor division, so ceil(limit / 5) characters)
-    let tail_len = limit.div_ceil(5);
-    let tail: String = if length > limit {
-        chars[length.saturating_sub(tail_len)..].iter().collect()
+    if chars.len() <= limit {
+        return Ok(text);
+    }
+    let marker = "\n\n[...]\n\n";
+    let marker_len = marker.chars().count();
+    if limit <= marker_len {
+        return Ok(chars[..limit].iter().collect());
+    }
+    let budget = limit - marker_len;
+    let tail_len = budget / 5;
+    let head_len = budget - tail_len;
+    let tail: String = if tail_len > 0 {
+        chars[chars.len() - tail_len..].iter().collect()
     } else {
         String::new()
     };
-
-    let mut state = head;
-    if !tail.is_empty() {
-        state.push_str("\n\n[...]\n\n");
-        state.push_str(&tail);
-    }
-    Ok(state.chars().take(limit).collect())
+    let mut state: String = chars[..head_len].iter().collect();
+    state.push_str(marker);
+    state.push_str(&tail);
+    Ok(state)
 }
 
 fn questions() -> Json {
@@ -539,9 +632,70 @@ fn questions() -> Json {
     ])
 }
 
-/// bash の単一引用符クォート。
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+fn curl_escape(value: &str) -> String {
+    let mut out = String::new();
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn create_curl_config(key: &str) -> Result<PathBuf, String> {
+    let dir = env::temp_dir();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let mut config_path = PathBuf::new();
+    let mut handle = None;
+    for attempt in 0..100u32 {
+        let candidate = dir.join(format!(
+            ".jev-score-curl-{}-{nanos}-{attempt}.conf",
+            std::process::id()
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                config_path = candidate;
+                handle = Some(file);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!(
+                    "jev-score: network error: cannot create curl config: {error}"
+                ))
+            }
+        }
+    }
+    let mut handle = handle.ok_or_else(|| {
+        "jev-score: network error: cannot create temporary curl config".to_string()
+    })?;
+    let content = format!(
+        "header = \"Authorization: Bearer {}\"\nheader = \"Content-Type: application/json\"\nheader = \"User-Agent: {}\"\n",
+        curl_escape(key),
+        curl_escape(USER_AGENT)
+    );
+    if let Err(error) = handle.write_all(content.as_bytes()) {
+        drop(handle);
+        let _ = fs::remove_file(&config_path);
+        return Err(format!(
+            "jev-score: network error: cannot write curl config: {error}"
+        ));
+    }
+    drop(handle);
+    Ok(config_path)
 }
 
 fn request(key: &str, model: &str, state: &str, timeout: f64) -> Result<Json, String> {
@@ -551,36 +705,37 @@ fn request(key: &str, model: &str, state: &str, timeout: f64) -> Result<Json, St
         ("questions".to_string(), questions()),
     ]));
 
+    let config_path = create_curl_config(key)?;
     let timeout_text = timeout.to_string();
-    // API キーは子プロセスの環境変数からシェルが展開する（argv に残さない）。
-    let script = format!(
-        "exec curl -sS -L --max-time {} -X POST {} \
-         -H \"Authorization: Bearer $OPENCODE_GO_API_KEY\" \
-         -H 'Content-Type: application/json' \
-         -H 'User-Agent: {}' \
-         --data-binary @- --write-out '\\n%{{http_code}}'",
-        shell_quote(&timeout_text),
-        shell_quote(ENDPOINT),
-        shell_quote(USER_AGENT)
-    );
-
-    let mut child = Command::new("sh")
-        .arg("-c")
-        .arg(&script)
-        .env("OPENCODE_GO_API_KEY", key)
+    let mut command = Command::new("curl");
+    command
+        .args(["-sS", "-L", "--max-time"])
+        .arg(&timeout_text)
+        .args(["-X", "POST", ENDPOINT])
+        .arg("-K")
+        .arg(&config_path)
+        .args(["--data-binary", "@-", "--write-out", "\\n%{http_code}"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("jev-score: network error: {error}"))?;
+        .stderr(Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = fs::remove_file(&config_path);
+            return Err(format!("jev-score: network error: {error}"));
+        }
+    };
     if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(body.as_bytes())
-            .map_err(|error| format!("jev-score: network error: {error}"))?;
+        if let Err(error) = stdin.write_all(body.as_bytes()) {
+            drop(stdin);
+            let _ = child.wait();
+            let _ = fs::remove_file(&config_path);
+            return Err(format!("jev-score: network error: {error}"));
+        }
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("jev-score: network error: {error}"))?;
+    let output = child.wait_with_output();
+    let _ = fs::remove_file(&config_path);
+    let output = output.map_err(|error| format!("jev-score: network error: {error}"))?;
     if !output.status.success() {
         let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(format!("jev-score: network error: {reason}"));
@@ -607,7 +762,7 @@ fn score_file(
     path: &Path,
     key: &str,
     model: &str,
-    limit: usize,
+    limit: i64,
     timeout: f64,
     cache: bool,
 ) -> Result<Json, String> {
@@ -615,16 +770,23 @@ fn score_file(
     let hash = sha256_hex(format!("{model}\u{0}{state}").as_bytes());
     let cached = cache_dir().join(format!("{hash}.json"));
     if cache && cached.exists() {
-        let text = fs::read_to_string(&cached)
-            .map_err(|error| format!("jev-score: cannot read cache {}: {error}", cached.display()))?;
-        return parse_json(&text);
+        if let Ok(text) = fs::read_to_string(&cached) {
+            if let Ok(result) = parse_json(&text) {
+                return Ok(result);
+            }
+        }
     }
     let result = request(key, model, &state, timeout)?;
     if cache {
-        fs::create_dir_all(cache_dir())
-            .map_err(|error| format!("jev-score: cannot create {}: {error}", cache_dir().display()))?;
-        fs::write(&cached, to_json(&result))
-            .map_err(|error| format!("jev-score: cannot write {}: {error}", cached.display()))?;
+        let content = to_json(&result);
+        match ensure_private_dir(&cache_dir()) {
+            Ok(()) => {
+                if let Err(error) = write_cache_atomic(&cached, &hash, &content) {
+                    eprintln!("{error}");
+                }
+            }
+            Err(error) => eprintln!("{error}"),
+        }
     }
     Ok(result)
 }
@@ -721,7 +883,7 @@ fn cost_value(value: &Json) -> f64 {
 struct Args {
     targets: Vec<String>,
     model: String,
-    limit_chars: usize,
+    limit_chars: i64,
     timeout: f64,
     json: bool,
     no_cache: bool,
@@ -756,7 +918,7 @@ fn parse_args() -> Result<ParsedArgs, String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut targets = Vec::new();
     let mut model = DEFAULT_MODEL.to_string();
-    let mut limit_chars: usize = 6000;
+    let mut limit_chars: i64 = 6000;
     let mut timeout: f64 = 90.0;
     let mut json = false;
     let mut no_cache = false;
@@ -780,9 +942,9 @@ fn parse_args() -> Result<ParsedArgs, String> {
                 "--model" => model = option_value(&args, &mut index, inline, "--model")?,
                 "--limit-chars" => {
                     let raw = option_value(&args, &mut index, inline, "--limit-chars")?;
-                    limit_chars = raw
-                        .parse()
-                        .map_err(|_| format!("argument --limit-chars: invalid int value: '{raw}'"))?;
+                    limit_chars = raw.parse().map_err(|_| {
+                        format!("argument --limit-chars: invalid int value: '{raw}'")
+                    })?;
                 }
                 "--timeout" => {
                     let raw = option_value(&args, &mut index, inline, "--timeout")?;
@@ -805,7 +967,14 @@ fn parse_args() -> Result<ParsedArgs, String> {
     if targets.is_empty() {
         return Err("the following arguments are required: targets".to_string());
     }
-    Ok(ParsedArgs::Run(Args { targets, model, limit_chars, timeout, json, no_cache }))
+    Ok(ParsedArgs::Run(Args {
+        targets,
+        model,
+        limit_chars,
+        timeout,
+        json,
+        no_cache,
+    }))
 }
 
 fn main() -> ExitCode {
@@ -822,7 +991,10 @@ fn main() -> ExitCode {
         }
     };
 
-    let key = env::var("OPENCODE_GO_API_KEY").unwrap_or_default().trim().to_string();
+    let key = env::var("OPENCODE_GO_API_KEY")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     if key.is_empty() {
         eprintln!("jev-score: OPENCODE_GO_API_KEY is not set");
         return ExitCode::from(2);

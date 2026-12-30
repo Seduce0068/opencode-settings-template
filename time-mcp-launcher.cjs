@@ -26,9 +26,12 @@ const candidates = [
 const entry = candidates.find((candidate) => fs.existsSync(candidate));
 
 if (!entry) {
+  const installPrefix = process.platform === "win32"
+    ? '%USERPROFILE%\\.local\\share\\opencode\\mcp'
+    : '"$HOME/.local/share/opencode/mcp"';
   process.stderr.write(
     `time-mcp not found. Install it with:\n` +
-      `  npm install --prefix "$HOME/.local/share/opencode/mcp" time-mcp@latest\n`,
+      `  npm install --prefix ${installPrefix} time-mcp@latest\n`,
   );
   process.exit(1);
 }

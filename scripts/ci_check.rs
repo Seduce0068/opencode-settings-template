@@ -13,7 +13,11 @@ fn main() {
         "secret-scan" => cmd_secret_scan(),
         "json-check" => cmd_json_check(),
         "validate-md" => cmd_validate_md(),
-        _ => Err("usage: ci_check <secret-scan|json-check|validate-md>".to_string()),
+        "syntax-check" => cmd_syntax_check(),
+        "all" => cmd_all(),
+        _ => {
+            Err("usage: ci_check <all|secret-scan|json-check|validate-md|syntax-check>".to_string())
+        }
     };
     if let Err(err) = res {
         eprintln!("{err}");
@@ -121,6 +125,20 @@ fn contains_secret_pattern(text: &str) -> bool {
     false
 }
 
+fn run_cmd(program: &str, args: &[&str]) -> Result<(), String> {
+    let status = Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|e| format!("failed to execute {program}: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "{program} {:?} failed with status {}",
+            args, status
+        ));
+    }
+    Ok(())
+}
+
 fn cmd_secret_scan() -> Result<(), String> {
     let mut hits = Vec::new();
     for rel in git_ls_files(None)? {
@@ -146,6 +164,35 @@ fn cmd_secret_scan() -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_syntax_check() -> Result<(), String> {
+    let sh_files = git_ls_files(Some("*.sh"))?;
+    for f in &sh_files {
+        run_cmd("bash", &["-n", f])?;
+    }
+    let cjs_files = git_ls_files(Some("*.cjs"))?;
+    for f in &cjs_files {
+        run_cmd("node", &["--check", f])?;
+    }
+    if Path::new("mcp-paths.test.cjs").is_file() {
+        run_cmd("node", &["--test", "mcp-paths.test.cjs"])?;
+    }
+    println!(
+        "syntax checks: OK (sh={}, cjs={})",
+        sh_files.len(),
+        cjs_files.len()
+    );
+    Ok(())
+}
+
+fn cmd_all() -> Result<(), String> {
+    cmd_secret_scan()?;
+    cmd_syntax_check()?;
+    cmd_json_check()?;
+    cmd_validate_md()?;
+    println!("all checks: OK");
+    Ok(())
+}
+
 struct JsonParser<'a> {
     b: &'a [u8],
     i: usize,
@@ -153,7 +200,10 @@ struct JsonParser<'a> {
 
 impl<'a> JsonParser<'a> {
     fn new(s: &'a str) -> Self {
-        Self { b: s.as_bytes(), i: 0 }
+        Self {
+            b: s.as_bytes(),
+            i: 0,
+        }
     }
 
     fn skip_ws(&mut self) {
@@ -180,7 +230,11 @@ impl<'a> JsonParser<'a> {
             self.i += lit.len();
             Ok(())
         } else {
-            Err(format!("expected '{}' at byte {}", String::from_utf8_lossy(lit), self.i))
+            Err(format!(
+                "expected '{}' at byte {}",
+                String::from_utf8_lossy(lit),
+                self.i
+            ))
         }
     }
 
@@ -222,13 +276,20 @@ impl<'a> JsonParser<'a> {
                         for _ in 0..4 {
                             match self.bump() {
                                 Some(h) if h.is_ascii_hexdigit() => {}
-                                _ => return Err(format!("invalid unicode escape at byte {}", self.i)),
+                                _ => {
+                                    return Err(format!(
+                                        "invalid unicode escape at byte {}",
+                                        self.i
+                                    ))
+                                }
                             }
                         }
                     }
                     _ => return Err(format!("invalid escape sequence at byte {}", self.i)),
                 },
-                0x00..=0x1F => return Err(format!("unescaped control character at byte {}", self.i)),
+                0x00..=0x1F => {
+                    return Err(format!("unescaped control character at byte {}", self.i))
+                }
                 _ => {}
             }
         }
@@ -318,8 +379,8 @@ impl<'a> JsonParser<'a> {
 fn cmd_json_check() -> Result<(), String> {
     let files = git_ls_files(Some("*.json"))?;
     for rel in &files {
-        let content = fs::read_to_string(rel)
-            .map_err(|e| format!("failed to read JSON file {rel}: {e}"))?;
+        let content =
+            fs::read_to_string(rel).map_err(|e| format!("failed to read JSON file {rel}: {e}"))?;
         let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
         let mut parser = JsonParser::new(content);
         parser
@@ -354,6 +415,11 @@ fn has_valid_frontmatter(text: &str) -> bool {
 }
 
 fn cmd_validate_md() -> Result<(), String> {
+    let agents_md = Path::new("AGENTS.md");
+    let meta = fs::metadata(agents_md).map_err(|_| "AGENTS.md missing/empty".to_string())?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err("AGENTS.md missing/empty".to_string());
+    }
     let mut targets = collect_md("agents");
     targets.extend(collect_md("commands"));
     if targets.is_empty() {
