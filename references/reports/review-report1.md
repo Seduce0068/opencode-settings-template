@@ -14,7 +14,7 @@ verified: 2026-11-17T10:18:28+09:00
 status: complete
 ---
 
-<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- SPDX-License-Identifier: MIT -->
 
 ## 総評
 
