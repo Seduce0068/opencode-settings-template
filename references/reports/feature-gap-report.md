@@ -17,7 +17,7 @@ verified:
   at: "2026-11-17T10:40:20+09:00"
 ---
 
-<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- SPDX-License-Identifier: MIT -->
 
 ## エグゼクティブサマリー
 
