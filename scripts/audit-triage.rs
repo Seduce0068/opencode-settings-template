@@ -36,9 +36,7 @@ fn home() -> PathBuf {
 }
 
 fn env_path(name: &str, default: PathBuf) -> PathBuf {
-    env::var_os(name)
-        .map(PathBuf::from)
-        .unwrap_or(default)
+    env::var_os(name).map(PathBuf::from).unwrap_or(default)
 }
 
 fn timestamp() -> String {
@@ -129,9 +127,12 @@ fn main() -> ExitCode {
     let home = home();
     let log_path = env_path(
         "AUDIT_LOG",
-        home.join("document/deepseek-harness/default-workspace/passkey-gateway/docs/config-audit.log"),
+        home.join("work/repos/passkey-gateway/docs/config-audit.log"),
     );
-    let state_path = env_path("TRIAGE_STATE", home.join(".local/state/audit-triage.offset"));
+    let state_path = env_path(
+        "TRIAGE_STATE",
+        home.join(".local/state/audit-triage.offset"),
+    );
     let out_path = env_path("TRIAGE_OUT", home.join(".local/state/audit-triage.md"));
     let gemini = env_path("GEMINI_DECISION", home.join(".local/bin/gemini-decision"));
     let max_findings = env_usize("TRIAGE_MAX_FINDINGS", DEFAULT_MAX_FINDINGS);
@@ -174,7 +175,11 @@ fn main() -> ExitCode {
     for finding in &findings {
         match classify(&gemini, finding) {
             Ok(score) => {
-                let label = if score >= threshold { "要対応" } else { "経過観察" };
+                let label = if score >= threshold {
+                    "要対応"
+                } else {
+                    "経過観察"
+                };
                 if score >= threshold {
                     needs_action += 1;
                 }

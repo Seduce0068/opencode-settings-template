@@ -13,6 +13,7 @@
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
 use std::thread;
@@ -35,7 +36,10 @@ enum Json {
 impl Json {
     fn get(&self, key: &str) -> Option<&Json> {
         match self {
-            Json::Obj(fields) => fields.iter().find(|(name, _)| name == key).map(|(_, value)| value),
+            Json::Obj(fields) => fields
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value),
             _ => None,
         }
     }
@@ -73,7 +77,10 @@ struct Parser {
 
 impl Parser {
     fn new(input: &str) -> Self {
-        Self { chars: input.chars().collect(), pos: 0 }
+        Self {
+            chars: input.chars().collect(),
+            pos: 0,
+        }
     }
 
     fn peek(&self) -> Option<char> {
@@ -199,7 +206,8 @@ impl Parser {
             }
         }
         let raw: String = self.chars[start..self.pos].iter().collect();
-        raw.parse::<f64>().map_err(|_| format!("invalid number {raw}"))?;
+        raw.parse::<f64>()
+            .map_err(|_| format!("invalid number {raw}"))?;
         Ok(Json::Num(raw))
     }
 
@@ -502,11 +510,17 @@ fn fetch() -> Result<Json, String> {
     if !output.status.success() {
         let code = output.status.code().unwrap_or(1);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("agy usage failed ({code}): {}", truncate_chars(stderr.trim(), 400)));
+        return Err(format!(
+            "agy usage failed ({code}): {}",
+            truncate_chars(stderr.trim(), 400)
+        ));
     }
     let payload = parse_json(&String::from_utf8_lossy(&output.stdout))?;
     if payload.get("status").and_then(|value| value.as_str()) != Some("SUCCESS") {
-        return Err(format!("agy usage status={}", python_repr(payload.get("status"))));
+        return Err(format!(
+            "agy usage status={}",
+            python_repr(payload.get("status"))
+        ));
     }
     Ok(payload)
 }
@@ -527,11 +541,26 @@ fn extract(payload: &Json) -> Vec<Json> {
                 continue;
             }
             buckets.push(Json::Obj(vec![
-                ("group".to_string(), group.get("name").cloned().unwrap_or(Json::Null)),
-                ("bucket".to_string(), bucket.get("id").cloned().unwrap_or(Json::Null)),
-                ("window".to_string(), bucket.get("window").cloned().unwrap_or(Json::Null)),
-                ("remaining_fraction".to_string(), remaining.cloned().unwrap_or(Json::Null)),
-                ("reset_time".to_string(), bucket.get("reset_time").cloned().unwrap_or(Json::Null)),
+                (
+                    "group".to_string(),
+                    group.get("name").cloned().unwrap_or(Json::Null),
+                ),
+                (
+                    "bucket".to_string(),
+                    bucket.get("id").cloned().unwrap_or(Json::Null),
+                ),
+                (
+                    "window".to_string(),
+                    bucket.get("window").cloned().unwrap_or(Json::Null),
+                ),
+                (
+                    "remaining_fraction".to_string(),
+                    remaining.cloned().unwrap_or(Json::Null),
+                ),
+                (
+                    "reset_time".to_string(),
+                    bucket.get("reset_time").cloned().unwrap_or(Json::Null),
+                ),
             ]));
         }
     }
@@ -542,12 +571,13 @@ fn show_last(path: &Path) -> Result<String, String> {
     if !path.exists() {
         return Err(format!("no log at {}", path.display()));
     }
-    let text = fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let text = fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     let last = text
-        .trim()
-        .split('\n')
+        .lines()
+        .filter(|line| !line.trim().is_empty())
         .last()
-        .ok_or_else(|| format!("no records in {}", path.display()))?;
+        .ok_or_else(|| format!("empty log at {}", path.display()))?;
     let value = parse_json(last)?;
     Ok(format!("{}\n", to_json_pretty(&value)))
 }
@@ -562,20 +592,32 @@ fn record(path: &Path) -> Result<(), String> {
 
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
+            let parent_existed = parent.exists();
             fs::create_dir_all(parent)
                 .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+            if !parent_existed {
+                fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+                    .map_err(|error| format!("cannot chmod {}: {error}", parent.display()))?;
+            }
         }
     }
     let mut handle = OpenOptions::new()
         .create(true)
         .append(true)
+        .mode(0o600)
         .open(path)
         .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
     writeln!(handle, "{}", to_json(&record))
         .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    drop(handle);
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+        .map_err(|error| format!("cannot chmod {}: {error}", path.display()))?;
 
     for item in &buckets {
-        let fraction = item.get("remaining_fraction").and_then(Json::as_f64).unwrap_or(0.0);
+        let fraction = item
+            .get("remaining_fraction")
+            .and_then(Json::as_f64)
+            .unwrap_or(0.0);
         let pct = fraction * 100.0;
         println!(
             "{:<26} {:<7} remaining {:5.1}%  reset {}",
@@ -606,7 +648,11 @@ fn main() -> ExitCode {
     }
 
     let path = log_path();
-    let result = if show { show_last(&path).map(|text| print!("{text}")) } else { record(&path) };
+    let result = if show {
+        show_last(&path).map(|text| print!("{text}"))
+    } else {
+        record(&path)
+    };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

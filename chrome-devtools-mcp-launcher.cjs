@@ -25,9 +25,12 @@ const ENTRY = "chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js";
 
 const entry = resolveModule(ENTRY);
 if (!entry) {
+  const installPrefix = process.platform === "win32"
+    ? '%USERPROFILE%\\.local\\share\\opencode\\mcp'
+    : '"$HOME/.local/share/opencode/mcp"';
   process.stderr.write(
     `chrome-devtools-mcp not found. Install it with:\n` +
-      `  npm install --prefix "$HOME/.local/share/opencode/mcp" chrome-devtools-mcp@latest\n`,
+      `  npm install --prefix ${installPrefix} chrome-devtools-mcp@latest\n`,
   );
   process.exit(1);
 }

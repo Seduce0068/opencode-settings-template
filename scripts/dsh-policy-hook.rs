@@ -23,13 +23,23 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn home() -> PathBuf {
-    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+fn is_shell_tool(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "bash" | "shell" | "pwsh" | "powershell"
+    )
 }
 
 /// DSH payload -> Antigravity policy-hook payload (None when not a shell call).
 fn to_policy_request(payload: &Value) -> Option<Value> {
     let tool = payload.get("tool_name")?.as_str()?;
-    if tool != "bash" && tool != "Bash" && tool != "shell" && tool != "Shell" {
+    if !is_shell_tool(tool) {
         return None;
     }
     let command = payload.get("tool_input")?.get("command")?.as_str()?;
@@ -84,7 +94,10 @@ fn main() {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".local/bin/agy-policy-hook"));
+        .unwrap_or_else(|| {
+            let name = format!("agy-policy-hook{}", env::consts::EXE_SUFFIX);
+            home().join(".local/bin").join(name)
+        });
 
     let mut input = String::new();
     if io::stdin().read_to_string(&mut input).is_err() {
@@ -96,8 +109,11 @@ fn main() {
         return;
     };
     let Some(request) = to_policy_request(&payload) else {
-        let tool = payload.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
-        if matches!(tool, "bash" | "Bash" | "shell" | "Shell") {
+        let tool = payload
+            .get("tool_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if is_shell_tool(tool) {
             emit_ask("policy hook: malformed shell call");
         }
         return;
@@ -133,7 +149,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{to_hook_output, to_policy_request};
+    use super::{is_shell_tool, to_hook_output, to_policy_request};
     use serde_json::json;
 
     #[test]
@@ -155,9 +171,13 @@ mod tests {
     #[test]
     fn maps_decisions_fail_closed() {
         assert!(to_hook_output(&json!({"decision":"allow"})).is_none());
-        let ask = to_hook_output(&json!({"decision":"force_ask","reason":"needs approval"})).unwrap();
+        let ask =
+            to_hook_output(&json!({"decision":"force_ask","reason":"needs approval"})).unwrap();
         assert_eq!(ask["hookSpecificOutput"]["permissionDecision"], "ask");
-        assert_eq!(ask["hookSpecificOutput"]["permissionDecisionReason"], "needs approval");
+        assert_eq!(
+            ask["hookSpecificOutput"]["permissionDecisionReason"],
+            "needs approval"
+        );
         let deny = to_hook_output(&json!({"decision":"deny"})).unwrap();
         assert_eq!(deny["hookSpecificOutput"]["permissionDecision"], "deny");
         assert_eq!(
@@ -169,5 +189,63 @@ mod tests {
         assert_eq!(unknown["hookSpecificOutput"]["permissionDecision"], "ask");
         let missing = to_hook_output(&json!({"error":"boom"})).unwrap();
         assert_eq!(missing["hookSpecificOutput"]["permissionDecision"], "ask");
+    }
+
+    #[test]
+    fn shell_tool_names_match_case_insensitively() {
+        for name in [
+            "bash",
+            "Bash",
+            "shell",
+            "Shell",
+            "pwsh",
+            "Pwsh",
+            "powershell",
+            "PowerShell",
+            "POWERSHELL",
+        ] {
+            assert!(is_shell_tool(name), "{name}");
+        }
+        for name in ["edit", "Read", "python", ""] {
+            assert!(!is_shell_tool(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn to_policy_request_accepts_pwsh_payload() {
+        let payload = json!({
+            "tool_name": "pwsh",
+            "tool_input": { "command": "Get-ChildItem" },
+            "cwd": "C:/repo"
+        });
+        let req = to_policy_request(&payload).expect("pwsh should be inspected");
+        assert_eq!(req["toolCall"]["name"], "run_command");
+        assert_eq!(req["toolCall"]["args"]["CommandLine"], "Get-ChildItem");
+        assert_eq!(req["cwd"], "C:/repo");
+    }
+
+    #[test]
+    fn to_policy_request_accepts_powershell_case_variants() {
+        for name in ["powershell", "PowerShell", "PWSH"] {
+            let payload = json!({
+                "tool_name": name,
+                "tool_input": { "command": "Write-Host hi" },
+                "cwd": ""
+            });
+            assert!(to_policy_request(&payload).is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn to_policy_request_ignores_non_shell_tools() {
+        let payload = json!({"tool_name":"Read","tool_input":{"filePath":"x"}});
+        assert!(to_policy_request(&payload).is_none());
+    }
+
+    #[test]
+    fn malformed_shell_payload_returns_none_but_is_shell() {
+        let payload = json!({"tool_name":"pwsh","tool_input":{}});
+        assert!(to_policy_request(&payload).is_none());
+        assert!(is_shell_tool(payload["tool_name"].as_str().unwrap()));
     }
 }
