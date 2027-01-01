@@ -21,6 +21,7 @@
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -421,6 +422,7 @@ fn cache_dir() -> PathBuf {
 fn ensure_private_dir(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path)
         .map_err(|error| format!("jev-score: cannot create {}: {error}", path.display()))?;
+    #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
         .map_err(|error| format!("jev-score: cannot chmod {}: {error}", path.display()))?;
     Ok(())
@@ -441,12 +443,11 @@ fn write_cache_atomic(path: &Path, hash: &str, content: &str) -> Result<(), Stri
             ".{hash}.{}-{nanos}-{attempt}.tmp",
             std::process::id()
         ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&candidate)
-        {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        match opts.open(&candidate) {
             Ok(file) => {
                 temp_path = candidate;
                 handle = Some(file);
@@ -660,12 +661,11 @@ fn create_curl_config(key: &str) -> Result<PathBuf, String> {
             ".jev-score-curl-{}-{nanos}-{attempt}.conf",
             std::process::id()
         ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&candidate)
-        {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        match opts.open(&candidate) {
             Ok(file) => {
                 config_path = candidate;
                 handle = Some(file);
