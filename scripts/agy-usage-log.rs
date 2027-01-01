@@ -13,6 +13,7 @@
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
@@ -595,21 +596,26 @@ fn record(path: &Path) -> Result<(), String> {
             let parent_existed = parent.exists();
             fs::create_dir_all(parent)
                 .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+            #[cfg(unix)]
             if !parent_existed {
                 fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
                     .map_err(|error| format!("cannot chmod {}: {error}", parent.display()))?;
             }
+            #[cfg(not(unix))]
+            let _ = parent_existed;
         }
     }
-    let mut handle = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut handle = opts
         .open(path)
         .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
     writeln!(handle, "{}", to_json(&record))
         .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     drop(handle);
+    #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))
         .map_err(|error| format!("cannot chmod {}: {error}", path.display()))?;
 

@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -723,17 +724,18 @@ fn timestamp_local(ms: i64, cache: &mut HashMap<i64, String>) -> String {
 }
 
 fn write_private_text(path: &Path, content: &str) -> Result<(), String> {
-    let mut handle = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o600)
+    let mut opts = OpenOptions::new();
+    opts.create(true).truncate(true).write(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut handle = opts
         .open(path)
         .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
     handle
         .write_all(content.as_bytes())
         .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     drop(handle);
+    #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))
         .map_err(|error| format!("cannot chmod {}: {error}", path.display()))?;
     Ok(())
@@ -1047,6 +1049,7 @@ fn run(args: Args) -> Result<(), String> {
     let out = args.out.join(today_local());
     fs::create_dir_all(&out)
         .map_err(|error| format!("cannot create {}: {error}", out.display()))?;
+    #[cfg(unix)]
     fs::set_permissions(&out, fs::Permissions::from_mode(0o700))
         .map_err(|error| format!("cannot chmod {}: {error}", out.display()))?;
 
